@@ -8,7 +8,7 @@ self.onmessage = e => {
   const { type, id, image, opts } = e.data || {};
   if (type !== 'count') return;
   try {
-    const quality = photoQuality(image);
+    const quality = opts && opts.force ? { ok: true, reason: null } : photoQuality(image);
     const result = quality.ok ? countPills(image, opts) : { count: 0, pills: [], scale: 1, reason: quality.reason };
     self.postMessage({ type: 'result', id, quality, result });
   } catch (err) {
