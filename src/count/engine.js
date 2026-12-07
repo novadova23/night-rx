@@ -8,7 +8,7 @@
 //   5. whatever pill material is left over is counted by area and flagged doubtful
 import { open, erode, dilate, distSq, distanceTransform, label, fillEnclosed, grayOpen, grayClose, median, percentile, kmeans } from './morph.js';
 import { resample, toLab, analyze, findCandidates } from './mask.js';
-import { blobStats, singleStats, meanTemplate, barTemplate, buildKernels, placeTemplates } from './split.js';
+import { blobStats, singleStats, meanTemplate, barTemplate, buildKernels, placeTemplates, MAX_ASPECT } from './split.js';
 
 const TAU = 0.72, LAM = 0.3, L_WEIGHT = 0.4, CREVICE = 12;
 const SCALES = [0.75, 0.85, 0.95, 1.05, 1.15, 1.25];
@@ -37,18 +37,54 @@ export function countPills(image, opts = {}) {
   if (!cd) return empty('no-tray');
   const { hull, tsize, bright, trayish } = cd;
 
+  const minPill = Math.max(30, 0.0004 * tsize * tsize);   // a pill is at least ~2% of the tray's width; smaller blobs are specks
+  const maxPill = 0.02 * tsize * tsize;
   const stage = mask => {
     const dt = distanceTransform(mask, w, h), bs = blobStats(mask, w, h, dt);
-    return { mask, dt, labels: bs.labels, blobs: bs.blobs, ss: singleStats(bs.blobs) };
+    return { mask, dt, labels: bs.labels, blobs: bs.blobs, ss: singleStats(bs.blobs, minPill, maxPill) };
   };
+  const edgeBand = k => { const e = erode(hull, w, h, Math.round(k * tsize) | 1); for (let i = 0; i < n; i++) e[i] = e[i] ? 0 : 1; return e; };
+  const edge10 = edgeBand(0.10), edge6 = edgeBand(0.06), edge20 = edgeBand(0.20);   // 20% reaches across the trough
+  // remove blobs near the tray edge that are not surrounded by tray floor (trough, rim, fingers)
+  // clean floor: tray-coloured and not hazy. The clear trough and glare are hazy (high white share).
+  const cleanFloor = () => { const m = new Uint8Array(n); for (let i = 0; i < n; i++) m[i] = an.res[i] <= 0.06 && an.alpha[i] >= 0.25 && an.beta[i] < 0.12 ? 1 : 0; return m; };
+  // strict: test blobs in the outer 20% against clean floor (used when there is no pill model to reject junk)
+  const keepOnFloor = (mask, strict = false) => {
+    const ground = strict ? cleanFloor() : trayish, need = strict ? 0.6 : 0.5;
+    const cf = label(mask, w, h, 8), near = distSq(mask, w, h, 1, true);
+    const tot = new Int32Array(cf.n + 1), on = new Int32Array(cf.n + 1), atEdge = new Uint8Array(cf.n + 1);
+    for (let i = 0; i < n; i++) {
+      if (mask[i]) { if ((strict ? edge20 : edge10)[i]) atEdge[cf.labels[i]] = 1; continue; }
+      const d2 = near.d2[i];
+      if (d2 > 3.5 * 3.5 && d2 <= 8.5 * 8.5) { const l = cf.labels[near.nearest[i]]; tot[l]++; if (ground[i]) on[l]++; }
+    }
+    for (let i = 0; i < n; i++) { const l = cf.labels[i]; if (l && atEdge[l] && on[l] < need * Math.max(tot[l], 1)) mask[i] = 0; }
+    return mask;
+  };
+  const pills = [];
+  const add = (x, y, doubtful) => pills.push({ x: x / scale, y: y / scale, doubtful });
+  const finish = extra => {
+    const out = { count: pills.length, pills, scale, reason: pills.length ? null : 'no-pills' };
+    if (opts.debug) out.debug = { bright, tsize, ...extra };
+    return out;
+  };
+
+  const bothClasses = new Uint8Array(n);
+  for (let i = 0; i < n; i++) bothClasses[i] = cd.candA[i] | cd.candB[i];
   let st = stage(open(cd.candA, w, h, 5));
-  if ((!st.ss || st.ss.blobs.length < 4) && !bright) {
-    // neutral-white pills look like glare to the colour model; bring the white class in
-    const both = new Uint8Array(n);
-    for (let i = 0; i < n; i++) both[i] = cd.candA[i] | cd.candB[i];
-    st = stage(open(both, w, h, 5));
+  // neutral-white pills look like glare to the colour model; bring the white class in
+  if ((!st.ss || st.ss.blobs.length < 4) && !bright) st = stage(open(bothClasses, w, h, 5));
+  if (!st.ss) {
+    // too few pills to learn a size from (0-2 on the tray): accept only clean, pill-shaped blobs away from the edge
+    let m = open(bothClasses, w, h, 5);
+    if (trayOnly) m = keepOnFloor(m, true);
+    for (const b of blobStats(m, w, h, distanceTransform(m, w, h)).blobs) {
+      if (b.a < minPill || b.a > maxPill || b.sol < 0.88 || b.len > MAX_ASPECT * b.wid) continue;
+      if (trayOnly && edge10[Math.round(b.cy) * w + Math.round(b.cx)]) continue;
+      add(b.cx, b.cy, true);
+    }
+    return finish({ few: true });
   }
-  if (!st.ss) return empty('no-pills');
   let fg = st.mask;
   const lab = toLab(img);
 
@@ -74,20 +110,7 @@ export function countPills(image, opts = {}) {
   }
   fg = open(fillEnclosed(fg, w, h, 0.9 * st.ss.A1, trayish), w, h, 5);
 
-  const edgeBand = k => { const e = erode(hull, w, h, Math.round(k * tsize) | 1); for (let i = 0; i < n; i++) e[i] = e[i] ? 0 : 1; return e; };
-  const edge10 = edgeBand(0.10), edge6 = edgeBand(0.06);
-
-  // drop blobs near the tray edge that are not surrounded by tray floor (trough, rim, fingers)
-  if (trayOnly) {
-    const cf = label(fg, w, h, 8), near = distSq(fg, w, h, 1, true);
-    const tot = new Int32Array(cf.n + 1), on = new Int32Array(cf.n + 1), atEdge = new Uint8Array(cf.n + 1);
-    for (let i = 0; i < n; i++) {
-      if (fg[i]) { if (edge10[i]) atEdge[cf.labels[i]] = 1; continue; }
-      const d2 = near.d2[i];
-      if (d2 > 3.5 * 3.5 && d2 <= 8.5 * 8.5) { const l = cf.labels[near.nearest[i]]; tot[l]++; if (trayish[i]) on[l]++; }
-    }
-    for (let i = 0; i < n; i++) { const l = cf.labels[i]; if (l && atEdge[l] && on[l] < 0.5 * Math.max(tot[l], 1)) fg[i] = 0; }
-  }
+  if (trayOnly) fg = keepOnFloor(fg);
 
   const fin = stage(fg), ss = fin.ss || { ...st.ss, blobs: [] };
   const { A1, th: TH, wid: WID, len: LEN } = ss;
@@ -113,9 +136,6 @@ export function countPills(image, opts = {}) {
   let core = new Uint8Array(n);
   for (let i = 0; i < n; i++) core[i] = fg[i] && closed[i] - Lc[i] <= CREVICE ? 1 : 0;
   core = fillEnclosed(core, w, h, 0.25 * A1);
-
-  const pills = [];
-  const add = (x, y, doubtful) => pills.push({ x: x / scale, y: y / scale, doubtful });
 
   // isolated blobs are one pill each; everything else is a pile
   const multiIds = new Set();
@@ -156,5 +176,5 @@ export function countPills(image, opts = {}) {
       if (k === 1) add(cx, cy, true); else for (const [x, y] of splitByKMeans(gx[l], gy[l], k)) add(x, y, true);
     }
   }
-  return { count: pills.length, pills, scale, reason: pills.length ? null : 'no-pills' };
+  return finish({ A1, wid: WID, len: LEN, singles: ss.blobs.length });
 }

@@ -28,8 +28,10 @@ export function blobStats(mask, w, h, dt, minArea = 20) {
 }
 
 /** Size and shape of one pill, from the most common size class among solid blobs. */
-export function singleStats(blobs) {
-  const solid = blobs.filter(b => b.sol > 0.88 && b.a >= 30);
+export const MAX_ASPECT = 3.6;   // longest pill we expect, length / width
+
+export function singleStats(blobs, minArea = 30, maxArea = Infinity) {
+  const solid = blobs.filter(b => b.sol > 0.88 && b.a >= minArea && b.a <= maxArea && b.len <= MAX_ASPECT * b.wid);
   if (solid.length < 3) return null;
   let best = -1, A = 0;
   for (const s of solid) {
