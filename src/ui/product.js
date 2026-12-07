@@ -23,8 +23,8 @@ export async function render(root, params, ctx) {
 
   const backToCamera = product => ctx.navigate('camera', { scan: { upc: scan.upc, candidates: scan.candidates, product } }, { replace: true });
   const err = form.querySelector('[data-error]'), matches = form.querySelector('[data-matches]');
-  const catalog = await ctx.store.getCatalog();
-  let bottle = null;
+  let catalog = [], bottle = null;
+  ctx.store.getCatalog().then(c => { catalog = c; }, () => {});   // listeners below must attach before any await
 
   form.name.addEventListener('input', () => {
     matches.innerHTML = '';
