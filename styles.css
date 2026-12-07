@@ -23,6 +23,8 @@ p { margin: 0; }
 
 #screen { position: fixed; inset: 0 0 calc(var(--bar-h) + var(--safe-b)) 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: calc(16px + var(--safe-t)) 16px 24px; }
 #screen > * { max-width: 520px; margin: 0 auto; }
+.host { min-height: 100%; height: 100%; }
+.host > [data-screen]:not(.cam) { height: auto; }
 
 /* transitions between screens */
 @keyframes in-forward { from { transform: translateX(28%); opacity: 0; } to { transform: none; opacity: 1; } }

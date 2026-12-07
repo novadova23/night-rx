@@ -23,6 +23,8 @@ export async function render(root, _params, ctx) {
   tiles.append(logTile);
   view.append(tiles);
 
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  if (!standalone) view.append(h('<div class="warn" style="margin-top:12px">For offline use and to keep your counts safe, open this page in Safari, tap Share, then Add to Home Screen. Counts saved in a browser tab can be cleared by the phone.</div>'));
   view.append(h('<h2>Recent counts</h2>'));
   const strip = h('<div class="recent" data-recent></div>');
   view.append(strip);

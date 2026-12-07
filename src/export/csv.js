@@ -14,7 +14,7 @@ export const drugLabel = r => (r.product ? `${r.product.name} ${r.product.streng
 
 /** One row per record: Date, Time, Drug, NDC, Count, User, Memo. */
 export function exportRows(records) {
-  return records.map(r => [date(r.ts), time(r.ts), drugLabel(r), ndcText(r.ndc), r.count, r.user || '', r.memo || '']);
+  return records.map(r => [date(r.ts), time(r.ts), drugLabel(r), ndcText(r.ndc), r.count, r.user || '', [r.memo, r.forced ? `(counted from a ${r.forced} photo)` : ''].filter(Boolean).join(' ')]);
 }
 
 export function countsToCsv(records) {

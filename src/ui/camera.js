@@ -3,6 +3,7 @@ import { h, esc } from './dom.js';
 import { paintIcons } from './icons.js';
 import { decodeBarcode, ndcCandidatesFromUpc } from '../scan/barcode.js';
 import { resolveScan } from '../data/lookup.js';
+import { photoQuality } from '../count/quality.js';
 import { canvasToBlob, decodePhoto } from './photo.js';
 
 export async function render(root, params, ctx) {
@@ -45,23 +46,33 @@ export async function render(root, params, ctx) {
     showScan();
   }
 
-  // a photo of a barcode is a scan; anything else is a tray to count
+  // a photo of just a barcode is a scan; a photo with a tray in it is counted (and filed under any bottle in frame)
   const go = async blob => {
     if (busy) return;
     busy = true;
-    try {
-      const { imageData } = await decodePhoto(blob, 1200), code = decodeBarcode(imageData);
-      if (code) { busy = false; input.value = ''; return onBarcode(code); }
-    } catch { /* not decodable here: let the result screen report it */ }
-    ctx.navigate('result', { blob, scan: scan ? { upc: scan.upc, candidates: scan.candidates, product: scan.product } : null }, { replace: true });
+    let photo = null;
+    try { photo = await decodePhoto(blob); } catch { /* the result screen reports files that will not open */ }
+    const code = photo ? decodeBarcode(photo.imageData, { fine: true }) : null;
+    if (code && photoQuality(photo.imageData).reason === 'no-tray') {
+      busy = false; input.value = '';
+      if (scan && scan.upc === code) ctx.toast('That bottle is already scanned. Now take the tray photo.');
+      else onBarcode(code);
+      return;
+    }
+    let use = scan;
+    if (code && (!scan || scan.upc !== code)) { use = { upc: code, candidates: ndcCandidatesFromUpc(code), product: null }; use.product = await resolveScan(use, ctx.store); }
+    ctx.navigate('result', { blob, photo, scan: use ? { upc: use.upc, candidates: use.candidates, product: use.product } : null }, { replace: true });
   };
 
+  const live = () => !!stream && stream.getVideoTracks().some(t => t.readyState === 'live');
   async function start() {
     stop();
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('no camera api');
-      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 2560 }, height: { ideal: 1920 } } });
-      if (gone) return stop();
+      const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 2560 }, height: { ideal: 1920 } } });
+      if (gone) { for (const t of s.getTracks()) t.stop(); return; }
+      stream = s;
+      for (const t of s.getVideoTracks()) t.addEventListener('ended', () => { if (!gone && !document.hidden && stream === s) start(); });
       video.srcObject = stream; msg.hidden = true;
       await video.play().catch(() => {});
     } catch {
@@ -69,10 +80,13 @@ export async function render(root, params, ctx) {
     }
   }
   function stop() { if (stream) for (const t of stream.getTracks()) t.stop(); stream = null; }
+  // iOS stops the camera when the app is backgrounded or the phone locks; bring it back when we are visible again
+  const onVisible = () => { if (!gone && !document.hidden && !live()) start(); };
+  document.addEventListener('visibilitychange', onVisible);
 
   const grab = maxSide => {
     const vw = video.videoWidth, vh = video.videoHeight;
-    if (!stream || !vw) return null;
+    if (!live() || !vw) return null;
     const s = Math.min(1, maxSide / Math.max(vw, vh)), c = document.createElement('canvas');
     c.width = Math.round(vw * s); c.height = Math.round(vh * s);
     c.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, c.width, c.height);
@@ -98,5 +112,5 @@ export async function render(root, params, ctx) {
   }, 450);
 
   start();
-  return () => { gone = true; clearInterval(timer); stop(); };
+  return () => { gone = true; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); stop(); };
 }

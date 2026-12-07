@@ -31,7 +31,7 @@ async function list(root, ctx) {
     for (const r of list) {
       const was = flags.get(r.id);
       const b = h(`<button type="button" class="rowbtn${was !== undefined ? ' flag' : ''}" data-row><span>${esc(fmtShort(r.ts))}${r.user ? ' · ' + esc(r.user) : ''}</span><span class="n">${r.count}</span>
-        <span class="muted">${was !== undefined ? `<span class="was">was ${was}</span> ` : ''}${esc(r.memo || '')}</span></button>`);
+        <span class="muted">${was !== undefined ? `<span class="was">was ${was}</span> ` : ''}${r.forced ? `<span class="was">${esc(r.forced)} photo</span> ` : ''}${esc(r.memo || '')}</span></button>`);
       b.addEventListener('click', () => ctx.navigate('log', { open: r.id }));
       g.querySelector('.rows').append(b);
     }
@@ -71,6 +71,7 @@ async function detail(root, id, ctx) {
     place();
   }
   view.append(h(`<div class="tally"><span class="muted">${esc(fmtShort(r.ts))}${r.user ? ' · ' + esc(r.user) : ''}${r.ndc && /^\d{11}$/.test(r.ndc) ? '<br>NDC ' + esc(fmtNdc(r.ndc)) : ''}</span><span class="n">${r.count}</span></div>`));
+  if (r.forced) view.append(h(`<div class="warn">Counted anyway from a ${esc(r.forced)} photo.</div>`));
   if (r.memo) view.append(h(`<div class="card">${esc(r.memo)}</div>`));
 
   // assign or change the drug

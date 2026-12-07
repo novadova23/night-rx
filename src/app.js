@@ -21,22 +21,38 @@ function toast(message, { error = false } = {}) {
   toastTimer = setTimeout(() => { toastEl.className = ''; }, error ? 5000 : 2200);
 }
 
+let navSeq = 0, lastLeaveWarning = 0;
+
 async function show(entry, direction) {
+  const mine = ++navSeq;
   if (cleanup) { try { cleanup(); } catch { /* screen already gone */ } cleanup = null; }
+  const host = document.createElement('div');
+  host.className = 'host';
   el.dataset.transition = '';
-  el.innerHTML = '';
+  el.replaceChildren(host);
   void el.offsetWidth;                       // restart the CSS animation
   el.dataset.transition = direction;
   el.scrollTop = 0;
-  cleanup = (await SCREENS[entry.name].render(el, entry.params, ctx)) || null;
-  paintIcons(el);
+  const done = (await SCREENS[entry.name].render(host, entry.params, ctx)) || null;
+  if (mine !== navSeq) { if (done) { try { done(); } catch { /* nothing to release */ } } return; }   // the user already moved on
+  cleanup = done;
+  paintIcons(host);
   for (const b of document.querySelectorAll('.bar [data-nav]')) {
     if (b.dataset.nav === entry.name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
 }
 
+/** An unsaved count is only abandoned on a second tap. Returns true when leaving is allowed. */
+function mayLeave() {
+  if (!ctx || !ctx.unsaved || Date.now() - lastLeaveWarning < 4000) { if (ctx) ctx.unsaved = false; return true; }
+  lastLeaveWarning = Date.now();
+  toast('This count is not saved. Tap again to leave without saving.');
+  return false;
+}
+
 /** Go to a screen. opts.root clears the history (used by the bottom bar); opts.replace swaps the current screen. */
 export function navigate(name, params = {}, opts = {}) {
+  if (!opts.force && !mayLeave()) return Promise.resolve();
   const entry = { name, params };
   let direction = 'forward';
   if (opts.root) { direction = stack.length > 1 || (stack[0] && stack[0].name !== name) ? (name === 'home' ? 'back' : 'forward') : 'forward'; stack.length = 0; stack.push(entry); }
@@ -46,6 +62,7 @@ export function navigate(name, params = {}, opts = {}) {
 }
 
 export function back() {
+  if (!mayLeave()) return Promise.resolve();
   if (stack.length > 1) { stack.pop(); return show(stack[stack.length - 1], 'back'); }
   return navigate('home', {}, { root: true });
 }
@@ -54,7 +71,8 @@ async function boot() {
   paintIcons(document);
   let store;
   try { store = await openStore(); } catch (e) { el.innerHTML = '<div class="warn">Night Rx could not open its storage on this phone. Close private browsing and reload.</div>'; return; }
-  ctx = { store, navigate, back, toast, settings: await store.getSettings() };
+  ctx = { store, navigate, back, toast, unsaved: false, settings: await store.getSettings() };
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to evict the log
   ctx.saveSettings = async patch => { Object.assign(ctx.settings, patch); await store.putSettings(patch); };
   for (const b of document.querySelectorAll('.bar [data-nav]')) b.addEventListener('click', () => navigate(b.dataset.nav, {}, { root: true }));
   window.addEventListener('popstate', () => { if (stack.length > 1) { stack.pop(); show(stack[stack.length - 1], 'back'); } });

@@ -5,9 +5,15 @@ import { decodePhoto, canvasToBlob, scaled, DOT_COLORS, dotDiameter } from './ph
 import { countInWorker } from './counter.js';
 import { fetchDailyMedImage } from '../data/lookup.js';
 
+const WHY = {
+  lighting: 'The lighting in this photo is unusual.', 'many-doubtful': 'Many pills were hard to tell apart.', area: 'The count and the amount of pill material do not agree.',
+  dark: 'This photo was too dark to count reliably.', blurry: 'This photo was too blurry to count reliably.', bright: 'This photo was too bright to count reliably.',
+};
+
 const REJECT = {
   dark: ['This photo is too dark', 'Turn on more light or move away from your own shadow, then retake.'],
   blurry: ['This photo is blurry', 'Hold the phone still for a moment, then retake.'],
+  bright: ['This photo is too bright', 'Glare is washing out the pills. Tilt the phone or the tray away from the light, then retake.'],
   'no-tray': ['No tray found in this photo', 'Fit the whole blue tray in the frame, then retake.'],
 };
 
@@ -42,14 +48,16 @@ export async function render(root, params, ctx) {
   const body = h(`<div class="stack" hidden>
     <label class="field" style="margin-top:0"><span>Memo</span><textarea rows="2" aria-label="Memo" placeholder="Partial bottle, recount, anything worth noting"></textarea></label>
     <div class="row"><button type="button" class="btn" data-retake>Retake</button><button type="button" class="btn primary" data-save>Save count</button></div></div>`);
-  view.append(stage, tally, status, body);
+  const caution = h('<div class="warn" data-uncertain hidden style="margin-top:10px"></div>');
+  view.append(stage, tally, caution, status, body);
   root.append(view);
 
-  const retake = () => ctx.navigate('camera', { scan }, { replace: true });
+  let forced = null;
+  const retake = () => { ctx.unsaved = false; ctx.navigate('camera', { scan }, { replace: true }); };
   body.querySelector('[data-retake]').addEventListener('click', retake);
 
-  let photo;
-  try { photo = await decodePhoto(blob); }
+  let photo = params.photo;
+  try { if (!photo) photo = await decodePhoto(blob); }
   catch { view.dataset.countState = 'error'; status.className = 'warn'; status.textContent = 'This file could not be opened as a photo.'; return; }
   const { canvas, imageData } = photo, W = canvas.width, H = canvas.height;
   stage.append(canvas);
@@ -76,10 +84,11 @@ export async function render(root, params, ctx) {
   stage.addEventListener('click', e => {
     if (view.dataset.countState !== 'done' || e.target.closest('.eye')) return;
     const r = stage.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
-    const reach = Math.max(22, dotDiameter(r.width, ctx.settings.dotSize)) / r.width * W;
+    const reach = Math.max(9, 0.6 * dotDiameter(r.width, ctx.settings.dotSize)) / r.width * W;   // only a tap on the dot itself removes it
     let best = -1, bd = reach;
     pills.forEach((p, i) => { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = i; } });
     if (best >= 0) pills.splice(best, 1); else pills.push({ x, y, doubtful: false, manual: true });
+    ctx.unsaved = true;
     paint();
     countEl.classList.remove('pop'); void countEl.offsetWidth; countEl.classList.add('pop');
   });
@@ -97,12 +106,16 @@ export async function render(root, params, ctx) {
       status.className = 'warn';
       status.innerHTML = `<strong>${esc(title)}</strong><br>${esc(tip)}<div class="row" style="margin-top:10px"><button type="button" class="btn" data-again>Retake</button>${out.quality.reason === 'no-tray' ? '' : '<button type="button" class="btn" data-force>Count anyway</button>'}</div>`;
       status.querySelector('[data-again]').addEventListener('click', retake);
-      status.querySelector('[data-force]')?.addEventListener('click', () => run(true));
+      status.querySelector('[data-force]')?.addEventListener('click', () => { forced = out.quality.reason; run(true); });
       return;
     }
     pills = out.result.pills.map(p => ({ x: p.x, y: p.y, doubtful: p.doubtful, manual: false }));
     status.hidden = pills.length > 0;
     if (!pills.length) { status.className = 'warn'; status.textContent = 'No pills found. Tap the photo to add dots by hand, or retake.'; }
+    const why = [...(forced ? [forced] : []), ...(out.result.uncertain || [])].map(k => WHY[k]).filter(Boolean);
+    caution.hidden = !why.length;
+    caution.textContent = why.length ? `${why.join(' ')} Check every dot before saving.` : '';
+    ctx.unsaved = true;
     body.hidden = false;
     stage.append(h('<div class="stage-hint">Tap to add or remove a dot</div>'), eye);
     paintIcons(stage);
@@ -125,7 +138,8 @@ export async function render(root, params, ctx) {
       await ctx.store.putImage(photoKey + ':thumb', await canvasToBlob(scaled(canvas, 176, true), 'image/jpeg', 0.8));
       await ctx.store.saveCount({ clientId, ts: now, user: ctx.settings.user, count: pills.length, memo: body.querySelector('textarea').value.trim(),
         ndc: product ? product.ndc : null, product: product ? { name: product.name, strength: product.strength } : null, upc: scan ? scan.upc : null,
-        photoKey, width: W, height: H, pills: pills.map(p => ({ x: Math.round(p.x), y: Math.round(p.y), doubtful: p.doubtful, manual: p.manual })) });
+        photoKey, width: W, height: H, forced, pills: pills.map(p => ({ x: Math.round(p.x), y: Math.round(p.y), doubtful: p.doubtful, manual: p.manual })) });
+      ctx.unsaved = false;
       ctx.toast('Count saved');
       ctx.navigate('home', {}, { root: true });
     } catch (err) { saving = false; saveBtn.disabled = false; ctx.toast(err.message || 'Could not save this count.', { error: true }); }
@@ -134,5 +148,5 @@ export async function render(root, params, ctx) {
   run(false);
   const onResize = () => paint();
   addEventListener('resize', onResize);
-  return () => { removeEventListener('resize', onResize); urls.forEach(u => URL.revokeObjectURL(u)); };
+  return () => { ctx.unsaved = false; removeEventListener('resize', onResize); urls.forEach(u => URL.revokeObjectURL(u)); };
 }

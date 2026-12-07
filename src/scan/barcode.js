@@ -86,17 +86,18 @@ function scanLine(lum, w, h, x0, y0, x1, y1) {
 /**
  * Find and decode one UPC-A or EAN-13 barcode.
  * @param {{data: Uint8ClampedArray, width: number, height: number}} image RGBA pixels
+ * @param {{fine?: boolean}} [opts] fine: search a still photo at full resolution and out to its edges (slower; not for the live viewfinder)
  * @returns {string|null} 12 digits (UPC-A) or 13 digits (EAN-13), check digit verified
  */
-export function decodeBarcode(image) {
+export function decodeBarcode(image, { fine = false } = {}) {
   const { data, width: W, height: H } = image;
-  const step = Math.max(1, Math.floor(Math.max(W, H) / 900));
+  const step = Math.max(1, Math.floor(Math.max(W, H) / (fine ? 2000 : 900)));
   const w = Math.floor(W / step), h = Math.floor(H / step), lum = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * step * W + x * step) * 4; lum[y * w + x] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8; }
   const cx = w / 2, cy = h / 2, half = Math.hypot(w, h) / 2;
   for (const base of [0, 90]) for (const off of [0, 6, -6, 12, -12, 18, -18]) {
     const a = (base + off) * Math.PI / 180, dx = Math.cos(a), dy = Math.sin(a);
-    for (const frac of [0, 0.08, -0.08, 0.16, -0.16, 0.25, -0.25, 0.34, -0.34]) {
+    for (const frac of fine ? [0, 0.08, -0.08, 0.16, -0.16, 0.25, -0.25, 0.3, -0.3, 0.34, -0.34, 0.38, -0.38, 0.42, -0.42, 0.46, -0.46] : [0, 0.08, -0.08, 0.16, -0.16, 0.25, -0.25, 0.34, -0.34]) {
       const px = cx - dy * frac * (base ? w : h), py = cy + dx * frac * (base ? w : h);
       const code = scanLine(lum, w, h, px - dx * half, py - dy * half, px + dx * half, py + dy * half);
       if (code) return code;
