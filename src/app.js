@@ -41,7 +41,7 @@ export function navigate(name, params = {}, opts = {}) {
   let direction = 'forward';
   if (opts.root) { direction = stack.length > 1 || (stack[0] && stack[0].name !== name) ? (name === 'home' ? 'back' : 'forward') : 'forward'; stack.length = 0; stack.push(entry); }
   else if (opts.replace) stack[stack.length - 1] = entry;
-  else { stack.push(entry); history.pushState({ depth: stack.length }, ''); }
+  else { stack.push(entry); try { history.pushState({ depth: stack.length }, ''); } catch { /* some embedded viewers forbid history changes; the on-screen back button still works */ } }
   return show(entry, direction);
 }
 
