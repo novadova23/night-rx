@@ -28,6 +28,7 @@ export async function openPhone(opts = {}) {
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
   const context = await browser.newContext({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, ...opts });
   const page = await context.newPage(), errors = [];
+  page.setDefaultTimeout(10000);
   page.on('pageerror', e => errors.push(String(e)));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   return { browser, context, page, errors };

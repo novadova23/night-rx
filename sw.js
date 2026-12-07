@@ -1,6 +1,6 @@
 // Service worker: after the first visit the whole app is served from the phone, so it works with no signal.
 // The two constants below are written by tools/build-sw.mjs — run it after adding or changing files.
-const VERSION = '506dd56e8700';
+const VERSION = '1fca838519af';
 const FILES = [
   './',
   './icons/icon-180.png',
@@ -18,6 +18,8 @@ const FILES = [
   './src/data/catalog.js',
   './src/data/lookup.js',
   './src/data/store.js',
+  './src/export/csv.js',
+  './src/export/print.js',
   './src/scan/barcode.js',
   './src/ui/camera.js',
   './src/ui/counter.js',

@@ -1,0 +1,31 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { countsToCsv, flagChanges } from '../src/export/csv.js';
+
+const at = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).getTime();
+const rec = o => ({ id: String(Math.random()), ts: at(2026, 12, 7, 2, 14), user: 'Brandon', count: 54, memo: '', ndc: null, product: null, ...o });
+
+test('CSV has the count-sheet columns in order, newest first as given', () => {
+  const csv = countsToCsv([rec({ ndc: '00093035010', product: { name: 'Oxycodone tab', strength: '5 mg' }, count: 82 })]);
+  assert.equal(csv, 'Date,Time,Drug,NDC,Count,User,Memo\r\n2026-12-07,02:14,Oxycodone tab 5 mg,00093-0350-10,82,Brandon,\r\n');
+});
+
+test('unlabeled counts have blank drug and NDC; hand-named drugs without an NDC have a blank NDC', () => {
+  const lines = countsToCsv([rec({}), rec({ ndc: 'UPC300093350106', product: { name: 'Typed', strength: '' } })]).split('\r\n');
+  assert.equal(lines[1], '2026-12-07,02:14,,,54,Brandon,');
+  assert.equal(lines[2], '2026-12-07,02:14,Typed,,54,Brandon,');
+});
+
+test('commas, quotes and line breaks are quoted; formula-looking text is neutralised', () => {
+  const lines = countsToCsv([rec({ memo: 'recount, "short" by 2' }), rec({ memo: '=HYPERLINK("x")' }), rec({ memo: 'line one\nline two' })]);
+  assert.ok(lines.includes('"recount, ""short"" by 2"'));
+  assert.ok(lines.includes(`"'=HYPERLINK(""x"")"`));
+  assert.ok(lines.includes('"line one\nline two"'));
+});
+
+test('flagChanges marks a count more than 10% away from the previous count of the same drug', () => {
+  const a = rec({ ndc: 'A', ts: 3, count: 60 }), b = rec({ ndc: 'A', ts: 2, count: 80 }), c = rec({ ndc: 'A', ts: 1, count: 82 }), u1 = rec({ ts: 5, count: 10 }), u2 = rec({ ts: 4, count: 90 });
+  const f = flagChanges([u1, u2, a, b, c]);
+  assert.deepEqual([f.get(a.id), f.get(b.id), f.get(c.id)], [80, undefined, undefined]);
+  assert.equal(f.has(u1.id), false, 'unlabeled counts are different drugs and are never compared');
+});
