@@ -7,7 +7,7 @@
 //   4. isolated blobs count as one pill; piles are explained by placing the learned pill shape
 //   5. whatever pill material is left over is counted by area and flagged doubtful
 import { open, erode, dilate, distSq, distanceTransform, label, fillEnclosed, grayOpen, grayClose, median, percentile, kmeans } from './morph.js';
-import { resample, normalize, toLab, analyze, findCandidates, darkTray } from './mask.js';
+import { resample, normalize, toLab, analyze, findCandidates, darkTray, plainSurface } from './mask.js';
 import { blobStats, singleStats, meanTemplate, barTemplate, buildKernels, placeTemplates, MAX_ASPECT } from './split.js';
 
 const DARK_TINT = 4.5;   // dark trays: a blob's mean a*/b* must be this close to the isolated pills' (Lab units)
@@ -25,7 +25,8 @@ function splitByKMeans(xs, ys, k) {
 /**
  * @param {{data: Uint8ClampedArray, width: number, height: number}} image RGBA pixels
  * @param {{trayOnly?: boolean}} [opts] trayOnly (default true): ignore anything not on the tray floor
- * @returns {{count: number, pills: Array<{x: number, y: number, doubtful: boolean}>, scale: number, reason: null|'no-tray'|'no-pills'}}
+ * @returns {{count: number, pills: Array<{x: number, y: number, doubtful: boolean}>, scale: number, reason: null|'no-pills', uncertain: string[]}}
+ *          uncertain may hold 'lighting', 'no-tray' (counted without a tray), 'many-doubtful', 'area'
  *          pill coordinates are in the input image's pixels
  */
 export function countPills(image, opts = {}) {
@@ -34,7 +35,7 @@ export function countPills(image, opts = {}) {
   const empty = reason => ({ count: 0, pills: [], scale, reason, uncertain: [] });
   const norm = normalize(img);
   let an = analyze(img), cd = an && findCandidates(img, an);
-  if (!cd) { const dk = darkTray(img); if (!dk) return empty('no-tray'); ({ an, cd } = dk); }
+  if (!cd) ({ an, cd } = darkTray(img) || plainSurface(img));   // no blue tray: a black tray, else whatever surface the pills are on
   const { hull, tsize, bright, trayish } = cd;
 
   const minPill = Math.max(30, 0.0004 * tsize * tsize);   // a pill is at least ~2% of the tray's width; smaller blobs are specks
@@ -67,6 +68,7 @@ export function countPills(image, opts = {}) {
     // reasons the count deserves a careful look; the screen shows a banner when there are any
     const uncertain = [];
     if (norm.gain !== 1 || norm.cast !== 1 || norm.clipped > 0.003) uncertain.push('lighting');
+    if (cd.noTray) uncertain.push('no-tray');
     const doubtful = pills.filter(p => p.doubtful).length;
     if (pills.length >= 8 && doubtful > 0.25 * pills.length) uncertain.push('many-doubtful');
     if (extra && extra.areaUnits !== undefined && Math.abs(extra.areaUnits - pills.length) > Math.max(3, 0.18 * pills.length)) uncertain.push('area');

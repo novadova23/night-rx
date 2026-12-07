@@ -10,7 +10,7 @@ export async function render(root, params, ctx) {
   const view = h(`<div data-screen="camera" class="cam">
     <div class="cam-top"><span style="width:48px"></span><p class="cam-prompt">Scan the bottle or count the pills</p>
       <button type="button" class="round" aria-label="Switch camera"><span class="ico" data-ico="rotate"></span></button></div>
-    <div class="cam-view"><video playsinline webkit-playsinline muted></video><div class="cam-msg" hidden></div><button type="button" class="cam-tap" hidden>Tap to start the camera</button><div class="scan-chip" hidden></div></div>
+    <div class="cam-view"><video playsinline webkit-playsinline muted></video><canvas class="cam-live" aria-hidden="true"></canvas><div class="cam-msg" hidden></div><button type="button" class="cam-tap" hidden>Tap to start the camera</button><div class="scan-chip" hidden></div></div>
     <div class="sheet" data-help hidden><strong>For a good count</strong><ul><li>Spread the pills in one layer on the blue tray.</li><li>Hold the phone flat above the tray so the whole tray shows.</li><li>Tilt away from bright glare if you can.</li><li>To log a count under a drug, point at the bottle's barcode first.</li></ul></div>
     <div class="cam-controls">
       <button type="button" class="round" aria-label="Choose a photo"><span class="ico" data-ico="camera"></span></button>
@@ -20,7 +20,7 @@ export async function render(root, params, ctx) {
     <input type="file" accept="image/*" data-photo-input hidden>
   </div>`);
   root.append(view);
-  const video = view.querySelector('video'), tap = view.querySelector('.cam-tap'), msg = view.querySelector('.cam-msg'), chip = view.querySelector('.scan-chip'), input = view.querySelector('[data-photo-input]');
+  const video = view.querySelector('video'), live2d = view.querySelector('.cam-live'), tap = view.querySelector('.cam-tap'), msg = view.querySelector('.cam-msg'), chip = view.querySelector('.scan-chip'), input = view.querySelector('[data-photo-input]');
   let stream = null, facing = 'environment', scan = params.scan || null, timer = null, gone = false, busy = false;
 
   const showScan = () => {
@@ -53,7 +53,7 @@ export async function render(root, params, ctx) {
     let photo = null;
     try { photo = await decodePhoto(blob); } catch { /* the result screen reports files that will not open */ }
     const code = photo ? decodeBarcode(photo.imageData, { fine: true }) : null;
-    if (code && photoQuality(photo.imageData).reason === 'no-tray') {
+    if (code && photoQuality(photo.imageData).tray === false) {
       busy = false; input.value = '';
       if (scan && scan.upc === code) ctx.toast('That bottle is already scanned. Now take the tray photo.');
       else onBarcode(code);
@@ -109,9 +109,25 @@ export async function render(root, params, ctx) {
   const onVisible = () => { if (!gone && !document.hidden && !live()) start(); };
   document.addEventListener('visibilitychange', onVisible);
 
+  // Some iPhones (home-screen apps especially) decode the camera but leave the <video> box black.
+  // Painting each frame onto a canvas shows the picture either way.
+  let raf = 0;
+  const paint = () => {
+    raf = requestAnimationFrame(paint);
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!stream || !vw) return;
+    const r = live2d.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cw = Math.round(r.width * dpr), ch = Math.round(r.height * dpr);
+    if (!cw || !ch) return;
+    if (live2d.width !== cw || live2d.height !== ch) { live2d.width = cw; live2d.height = ch; }
+    const s = Math.max(cw / vw, ch / vh), dw = vw * s, dh = vh * s;      // cover, like object-fit
+    live2d.getContext('2d').drawImage(video, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
+  };
+  raf = requestAnimationFrame(paint);
+
   const grab = maxSide => {
     const vw = video.videoWidth, vh = video.videoHeight;
-    if (!live() || !vw || video.paused) return null;
+    if (!live() || !vw) return null;
     const s = Math.min(1, maxSide / Math.max(vw, vh)), c = document.createElement('canvas');
     c.width = Math.round(vw * s); c.height = Math.round(vh * s);
     c.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, c.width, c.height);
@@ -137,5 +153,5 @@ export async function render(root, params, ctx) {
   }, 450);
 
   start();
-  return () => { gone = true; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); stop(); };
+  return () => { gone = true; cancelAnimationFrame(raf); clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); stop(); };
 }

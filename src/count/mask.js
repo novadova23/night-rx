@@ -3,10 +3,12 @@
 // Model: every tray pixel is (tray colour x a) + (white x b) — shading plus glare. Pixels that do not
 // fit that model are pill candidates ("class A"). Pills with the tray's own hue (blue or purple on a
 // blue tray) fit the model but are much brighter, so they are found by local brightness instead.
-import { open, label, convexHull, fillConvex, grayOpen, gaussianBlur, median, percentile, otsu } from './morph.js';
+import { open, label, convexHull, fillConvex, grayOpen, gaussianBlur, median, percentile, otsu, kmeans } from './morph.js';
 
 export const WORK_SIDE = 800;      // all thresholds below are tuned for this working size
 const DARK_CUT = 0.5;              // dark trays: cut between floor/pill Otsu level and bright pill level (0-1)
+const SURF_L = 0.5;                // no tray: weight of lightness against colour when telling pills from the surface
+const SURF_MIN = 18;               // no tray: smallest colour distance (Lab units) that can be pill material
 const RES_T = 0.06;                // max distance from the tray/glare model for a tray pixel (linear RGB)
 
 /** Resample an RGBA image so its long side is WORK_SIDE. Returns {r,g,b: Float32Array (0-1, gamma), w, h, scale}. */
@@ -213,4 +215,30 @@ export function darkTray(img) {
     alpha[i] = trayish[i] ? 1 : 0; res[i] = trayish[i] ? 0 : 1;
   }
   return { an: { alpha, beta, res, T: [0, 0, 0] }, cd: { hull, tsize, bright: true, dark: true, candA, candB, trayish } };
+}
+
+/**
+ * No tray: pills straight on a counter, a paper towel, a cloth. The surface is taken to be the biggest
+ * colour cluster in the photo, and anything clearly unlike it is pill material. Always returns a model
+ * (candidates may be empty), shaped like darkTray()'s, with cd.noTray set.
+ */
+export function plainSurface(img) {
+  const { w, h } = img, n = w * h, lab = toLab(img);
+  const step = Math.max(1, Math.floor(n / 20000)), m = Math.ceil(n / step), P = new Float32Array(m * 3);
+  for (let j = 0, i = 0; i < n; i += step, j++) { P[3 * j] = lab.L[i] * SURF_L; P[3 * j + 1] = lab.A[i]; P[3 * j + 2] = lab.B[i]; }
+  const km = kmeans(P, m, 3, 3, 15);
+  let big = 0; for (let c = 1; c < 3; c++) if (km.counts[c] > km.counts[big]) big = c;
+  const bL = km.centers[3 * big], bA = km.centers[3 * big + 1], bB = km.centers[3 * big + 2];
+  const d = new Float32Array(n), vals = [];
+  for (let i = 0; i < n; i++) { d[i] = Math.hypot(lab.L[i] * SURF_L - bL, lab.A[i] - bA, lab.B[i] - bB); if (i % 2 === 0) vals.push(d[i]); }
+  const o = otsu(vals), above = vals.filter(v => v > o), hi = above.length ? percentile(above, 90) : o;
+  const thr = Math.max(SURF_MIN, o + DARK_CUT * Math.max(0, hi - o));
+  const hull = new Uint8Array(n).fill(1), candA = new Uint8Array(n), candB = new Uint8Array(n), trayish = new Uint8Array(n);
+  const alpha = new Float32Array(n), beta = new Float32Array(n), res = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    candA[i] = d[i] > thr ? 1 : 0;
+    trayish[i] = d[i] < Math.max(SURF_MIN, o) * 0.6 ? 1 : 0;
+    alpha[i] = trayish[i]; res[i] = trayish[i] ? 0 : 1;
+  }
+  return { an: { alpha, beta, res, T: [0, 0, 0] }, cd: { hull, tsize: Math.sqrt(n), bright: true, dark: true, noTray: true, candA, candB, trayish } };
 }

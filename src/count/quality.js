@@ -8,7 +8,7 @@ const DARK_PEAK = 0.5;        // ...unless the brightest 2% (the pills) are well
 const BRIGHT_CLIP = 0.003;     // share of pixels blown out to pure white; test photos are under 0.0005
 const BLUR_RATIO = 0.16;      // edge strength / contrast; sharp photos are 0.25+, a 4 px blur is ~0.13
 
-/** @returns {{ok: boolean, reason: null|'dark'|'bright'|'no-tray'|'blurry'}} */
+/** @returns {{ok: boolean, reason: null|'dark'|'bright'|'blurry', tray?: boolean}} tray: a blue or black tray was found (no tray is allowed) */
 export function photoQuality(image) {
   const img = resample(image), { w, h } = img, n = w * h, Y = new Float32Array(n);
   let mean = 0;
@@ -16,14 +16,14 @@ export function photoQuality(image) {
   if (mean / n < DARK_MEAN && percentile(Array.from(Y.filter((_, i) => i % 3 === 0)), 98) < DARK_PEAK) return { ok: false, reason: 'dark' };
   if (normalize(img).clipped > BRIGHT_CLIP) return { ok: false, reason: 'bright' };
   const an = analyze(img), cd = (an && findCandidates(img, an)) || darkTray(img)?.cd;
-  if (!cd) return { ok: false, reason: 'no-tray' };
+  const tray = !!cd;
   const grad = [], lum = [];
   for (let y = 1; y < h - 1; y += 2) for (let x = 1; x < w - 1; x += 2) {
     const i = y * w + x;
-    if (!cd.hull[i]) continue;
+    if (cd && !cd.hull[i]) continue;
     grad.push(Math.hypot(Y[i + 1] - Y[i - 1], Y[i + w] - Y[i - w]) / 2); lum.push(Y[i]);
   }
   const range = percentile(lum, 95) - percentile(lum, 5);
-  if (range > 0 && percentile(grad, 99) / range < BLUR_RATIO) return { ok: false, reason: 'blurry' };
-  return { ok: true, reason: null };
+  if (range > 0 && percentile(grad, 99) / range < BLUR_RATIO) return { ok: false, reason: 'blurry', tray };
+  return { ok: true, reason: null, tray };
 }

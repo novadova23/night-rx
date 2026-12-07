@@ -6,7 +6,7 @@ import { countInWorker } from './counter.js';
 import { fetchDailyMedImage } from '../data/lookup.js';
 
 const WHY = {
-  lighting: 'The lighting in this photo is unusual.', 'many-doubtful': 'Many pills were hard to tell apart.', area: 'The count and the amount of pill material do not agree.',
+  lighting: 'The lighting in this photo is unusual.', 'no-tray': 'No counting tray was found, so the whole photo was counted.', 'many-doubtful': 'Many pills were hard to tell apart.', area: 'The count and the amount of pill material do not agree.',
   dark: 'This photo was too dark to count reliably.', blurry: 'This photo was too blurry to count reliably.', bright: 'This photo was too bright to count reliably.',
 };
 
@@ -14,7 +14,6 @@ const REJECT = {
   dark: ['This photo is too dark', 'Turn on more light or move away from your own shadow, then retake.'],
   blurry: ['This photo is blurry', 'Hold the phone still for a moment, then retake.'],
   bright: ['This photo is too bright', 'Glare is washing out the pills. Tilt the phone or the tray away from the light, then retake.'],
-  'no-tray': ['No tray found in this photo', 'Fit the whole blue tray in the frame, then retake.'],
 };
 
 export async function render(root, params, ctx) {
@@ -104,7 +103,7 @@ export async function render(root, params, ctx) {
       const [title, tip] = REJECT[out.quality.reason];
       view.dataset.countState = 'rejected';
       status.className = 'warn';
-      status.innerHTML = `<strong>${esc(title)}</strong><br>${esc(tip)}<div class="row" style="margin-top:10px"><button type="button" class="btn" data-again>Retake</button>${out.quality.reason === 'no-tray' ? '' : '<button type="button" class="btn" data-force>Count anyway</button>'}</div>`;
+      status.innerHTML = `<strong>${esc(title)}</strong><br>${esc(tip)}<div class="row" style="margin-top:10px"><button type="button" class="btn" data-again>Retake</button><button type="button" class="btn" data-force>Count anyway</button></div>`;
       status.querySelector('[data-again]').addEventListener('click', retake);
       status.querySelector('[data-force]')?.addEventListener('click', () => { forced = out.quality.reason; run(true); });
       return;

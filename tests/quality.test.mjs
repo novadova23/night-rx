@@ -11,7 +11,7 @@ const truth = JSON.parse(readFileSync(fixturePath('truth.json'), 'utf8'));
 const byName = n => truth.find(t => t.name === n);
 
 test('every fixture photo is accepted as good quality', async () => {
-  for (const t of truth) assert.deepEqual(photoQuality(await loadImage(fixturePath(t.file))), { ok: true, reason: null }, t.name);
+  for (const t of truth) assert.deepEqual(photoQuality(await loadImage(fixturePath(t.file))), { ok: true, reason: null, tray: true }, t.name);
 });
 
 test('a photo at 25% brightness is rejected as dark', async () => {
@@ -20,12 +20,12 @@ test('a photo at 25% brightness is rejected as dark', async () => {
 
 test('a heavily blurred photo is rejected as blurry', async () => {
   for (const name of ['white-round', 'purple-cap', 'blue-cap'])
-    assert.deepEqual(photoQuality(await blur(fixturePath(`${name}.png`), 4)), { ok: false, reason: 'blurry' }, name);
+    assert.deepEqual(photoQuality(await blur(fixturePath(`${name}.png`), 4)), { ok: false, reason: 'blurry', tray: true }, name);
 });
 
-test('a photo with no tray is rejected as no-tray', () => {
-  assert.deepEqual(photoQuality(solid(1200, 1600, [128, 128, 128])), { ok: false, reason: 'no-tray' });
-  assert.equal(countPills(solid(1200, 1600, [128, 128, 128])).reason, 'no-tray');
+test('a photo with no tray is not refused; a blank one simply has no pills', () => {
+  assert.deepEqual(photoQuality(solid(1200, 1600, [128, 128, 128])), { ok: true, reason: null, tray: false });
+  assert.equal(countPills(solid(1200, 1600, [128, 128, 128])).reason, 'no-pills');
 });
 
 test('an empty tray counts zero pills', async () => {

@@ -143,3 +143,18 @@ test('when the phone blocks the live preview from starting, a tap starts it', as
   await btn.waitFor({ state: 'hidden', timeout: 3000 });
   await pg.close();
 });
+
+test('the live preview is painted onto a canvas, so it shows even where the phone leaves the video box black', async () => {
+  const pg = await ph.context.newPage();
+  await pg.goto(server.url + '/index.html');
+  await pg.waitForSelector('[data-screen="home"]');
+  await pg.locator('nav[aria-label="Main"]').getByRole('button', { name: 'Count', exact: true }).click();
+  await pg.waitForFunction(() => {
+    const c = document.querySelector('canvas.cam-live');
+    if (!c || !c.width) return false;
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let lit = 0; for (let i = 0; i < d.length; i += 400) if (d[i] + d[i + 1] + d[i + 2] > 60) lit++;
+    return lit > 50;
+  }, null, { timeout: 8000 });
+  await pg.close();
+});
