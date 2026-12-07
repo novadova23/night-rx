@@ -1,0 +1,139 @@
+// Colour analysis: find the tray, then the pixels that are pill material.
+//
+// Model: every tray pixel is (tray colour x a) + (white x b) — shading plus glare. Pixels that do not
+// fit that model are pill candidates ("class A"). Pills with the tray's own hue (blue or purple on a
+// blue tray) fit the model but are much brighter, so they are found by local brightness instead.
+import { open, label, convexHull, fillConvex, grayOpen, gaussianBlur, median, otsu } from './morph.js';
+
+export const WORK_SIDE = 800;      // all thresholds below are tuned for this working size
+const RES_T = 0.06;                // max distance from the tray/glare model for a tray pixel (linear RGB)
+
+/** Resample an RGBA image so its long side is WORK_SIDE. Returns {r,g,b: Float32Array (0-1, gamma), w, h, scale}. */
+export function resample(image) {
+  const { data, width: W, height: H } = image;
+  const scale = WORK_SIDE / Math.max(W, H);
+  const w = Math.max(1, Math.round(W * scale)), h = Math.max(1, Math.round(H * scale));
+  const r = new Float32Array(w * h), g = new Float32Array(w * h), b = new Float32Array(w * h);
+  if (scale < 1) {
+    // box average: every source pixel lands in one destination bin
+    const cnt = new Uint32Array(w * h);
+    const xmap = new Int32Array(W);
+    for (let x = 0; x < W; x++) xmap[x] = Math.min(w - 1, Math.floor(x * w / W));
+    for (let y = 0; y < H; y++) {
+      const row = Math.min(h - 1, Math.floor(y * h / H)) * w;
+      let i = y * W * 4;
+      for (let x = 0; x < W; x++, i += 4) { const j = row + xmap[x]; r[j] += data[i]; g[j] += data[i + 1]; b[j] += data[i + 2]; cnt[j]++; }
+    }
+    for (let j = 0; j < w * h; j++) { const c = cnt[j] * 255 || 1; r[j] /= c; g[j] /= c; b[j] /= c; }
+  } else {
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const sx = Math.min(W - 1, Math.floor(x / scale)), sy = Math.min(H - 1, Math.floor(y / scale)), i = (sy * W + sx) * 4, j = y * w + x;
+      r[j] = data[i] / 255; g[j] = data[i + 1] / 255; b[j] = data[i + 2] / 255;
+    }
+  }
+  return { r, g, b, w, h, scale };
+}
+
+const LIN = new Float32Array(1024);
+for (let i = 0; i < 1024; i++) LIN[i] = Math.pow(i / 1023, 2.2);
+const lin = v => LIN[Math.min(1023, Math.max(0, Math.round(v * 1023)))];
+
+/** CIE Lab scaled like 8-bit OpenCV (L 0-255, a and b centred on 128). */
+export function toLab(img) {
+  const n = img.w * img.h, L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n);
+  const f = t => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const srgb = v => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  for (let i = 0; i < n; i++) {
+    const R = srgb(img.r[i]), G = srgb(img.g[i]), Bl = srgb(img.b[i]);
+    const X = (0.4124564 * R + 0.3575761 * G + 0.1804375 * Bl) / 0.95047, Y = 0.2126729 * R + 0.7151522 * G + 0.072175 * Bl, Z = (0.0193339 * R + 0.119192 * G + 0.9503041 * Bl) / 1.08883;
+    const fx = f(X), fy = f(Y), fz = f(Z);
+    L[i] = (116 * fy - 16) * 2.55; A[i] = 500 * (fx - fy) + 128; B[i] = 200 * (fy - fz) + 128;
+  }
+  return { L, A, B };
+}
+
+/** Fit each pixel as alpha*tray + beta*white. Returns null when no blue tray is visible. */
+export function analyze(img) {
+  const n = img.w * img.h;
+  // strict tray sample: saturated mid-dark blue
+  const sr = [], sg = [], sb = [];
+  for (let i = 0; i < n; i++) {
+    const R = img.r[i], G = img.g[i], B = img.b[i];
+    const mx = Math.max(R, G, B), mn = Math.min(R, G, B), d = mx - mn;
+    if (mx <= 0.15 || mx >= 0.7 || d <= 0.5 * mx || mx !== B) continue;
+    const hue = 240 + 60 * (R - G) / d;               // blue-dominant branch of HSV hue
+    if (hue < 222 || hue > 250) continue;
+    sr.push(lin(R)); sg.push(lin(G)); sb.push(lin(B));
+  }
+  if (sr.length < 0.02 * n) return null;
+  const step = Math.max(1, Math.floor(sr.length / 20000)), pick = a => median(a.filter((_, i) => i % step === 0));
+  const T = [pick(sr), pick(sg), pick(sb)];
+  // least squares onto [T, W]: (A^T A)^-1 A^T
+  const tt = T[0] * T[0] + T[1] * T[1] + T[2] * T[2], tw = T[0] + T[1] + T[2], ww = 3, det = tt * ww - tw * tw;
+  const alpha = new Float32Array(n), beta = new Float32Array(n), res = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const R = lin(img.r[i]), G = lin(img.g[i]), B = lin(img.b[i]);
+    const pt = R * T[0] + G * T[1] + B * T[2], pw = R + G + B;
+    let a = (ww * pt - tw * pw) / det, b = (tt * pw - tw * pt) / det;
+    if (b < 0) { a = pt / tt; b = 0; }
+    if (a < 0) { b = pw / 3; a = 0; }
+    const dr = R - a * T[0] - b, dg = G - a * T[1] - b, db = B - a * T[2] - b;
+    alpha[i] = a; beta[i] = b; res[i] = Math.sqrt(dr * dr + dg * dg + db * db);
+  }
+  return { alpha, beta, res, T };
+}
+
+/** Tray region plus candidate pill pixels.
+ *  Returns null if no tray; otherwise {hull, tsize, bright, candA, candB, trayish, edgeBand(frac)}. */
+export function findCandidates(img, an) {
+  const { w, h } = img, n = w * h, { alpha, beta, res, T } = an;
+  const clsA = new Uint8Array(n), clsB = new Uint8Array(n), traylike = new Uint8Array(n), trayish = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const low = res[i] <= RES_T;
+    clsA[i] = low ? 0 : 1;
+    clsB[i] = low && alpha[i] < 0.15 && beta[i] > 0.3 ? 1 : 0;
+    traylike[i] = low && alpha[i] >= 0.25 ? 1 : 0;
+    trayish[i] = low && (alpha[i] >= 0.15 || alpha[i] * T[2] >= 0.5 * beta[i]) ? 1 : 0;
+  }
+  // tray = convex hull of the largest tray-coloured region
+  const comps = label(open(traylike, w, h, 5), w, h, 8);
+  if (!comps.n) return null;
+  let big = 1;
+  for (let l = 2; l <= comps.n; l++) if (comps.area[l] > comps.area[big]) big = l;
+  const pts = [];
+  for (let y = comps.minY[big]; y <= comps.maxY[big]; y++) {
+    let x0 = -1, x1 = -1;
+    for (let x = comps.minX[big]; x <= comps.maxX[big]; x++) if (comps.labels[y * w + x] === big) { if (x0 < 0) x0 = x; x1 = x; }
+    if (x0 >= 0) { pts.push([x0, y]); if (x1 !== x0) pts.push([x1, y]); }
+  }
+  const hull = fillConvex(convexHull(pts), w, h);
+  let hullArea = 0; for (let i = 0; i < n; i++) hullArea += hull[i];
+  const tsize = Math.sqrt(hullArea);
+  if (hullArea < 0.15 * n) return null;
+
+  // same-hue pills? a good share of tray-model pixels are far brighter than the tray itself
+  const trayAlpha = [];
+  for (let i = 0; i < n; i += 3) if (traylike[i]) trayAlpha.push(alpha[i]);
+  const med = median(trayAlpha);
+  let brightShare = 0; for (const a of trayAlpha) if (a > 2.6 * med) brightShare++;
+  const bright = brightShare / trayAlpha.length > 0.05;
+
+  const candA = new Uint8Array(n), candB = new Uint8Array(n);
+  if (bright) {
+    // white top-hat of alpha: bright objects smaller than the window stand out from smooth tray lighting
+    const a2 = new Float32Array(n);
+    for (let i = 0; i < n; i++) a2[i] = Math.min(alpha[i], 6);
+    const sm = gaussianBlur(a2, w, h, 1.2), bg = grayOpen(sm, w, h, Math.round(0.12 * tsize) | 1);
+    const vals = [];
+    for (let i = 0; i < n; i++) if (hull[i] && res[i] <= RES_T) vals.push(sm[i] - bg[i]);
+    const thr = otsu(vals);
+    for (let i = 0; i < n; i++) {
+      const brightPix = res[i] <= RES_T && sm[i] - bg[i] > thr;
+      candA[i] = hull[i] && (clsA[i] || brightPix) ? 1 : 0;
+      if (brightPix) trayish[i] = 0;
+    }
+  } else {
+    for (let i = 0; i < n; i++) { candA[i] = hull[i] && clsA[i] ? 1 : 0; candB[i] = hull[i] && clsB[i] ? 1 : 0; }
+  }
+  return { hull, tsize, bright, candA, candB, trayish };
+}
