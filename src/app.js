@@ -77,7 +77,19 @@ async function boot() {
   for (const b of document.querySelectorAll('.bar [data-nav]')) b.addEventListener('click', () => navigate(b.dataset.nav, {}, { root: true }));
   window.addEventListener('popstate', () => { if (stack.length > 1) { stack.pop(); show(stack[stack.length - 1], 'back'); } });
   await navigate('home', {}, { root: true });
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* offline install unavailable here; the app still works online */ });
+  if ('serviceWorker' in navigator) {
+    // a new version takes over as soon as it has downloaded; reload once so the screen runs it (not on first install)
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloading || (ctx && ctx.unsaved)) return;
+      reloading = true; location.reload();
+    });
+    navigator.serviceWorker.register('sw.js').then(reg => {
+      // home-screen apps on iPhone can sit open for days; look for an update whenever the app comes back
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    }).catch(() => { /* offline install unavailable here; the app still works online */ });
+  }
 }
 
 boot();

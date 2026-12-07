@@ -158,3 +158,15 @@ test('the live preview is painted onto a canvas, so it shows even where the phon
   }, null, { timeout: 8000 });
   await pg.close();
 });
+
+test('Settings shows which version of the app is running, so an update can be confirmed', async () => {
+  const { readFileSync } = await import('node:fs');
+  const v = readFileSync(new URL('../../sw.js', import.meta.url), 'utf8').match(/const VERSION = '([^']+)'/)[1];
+  const pg = await ph.context.newPage();
+  await pg.goto(server.url + '/index.html');
+  await pg.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 8000 }).catch(() => {});
+  await pg.waitForSelector('[data-screen="home"]');
+  await pg.locator('nav[aria-label="Main"]').getByRole('button', { name: 'Settings', exact: true }).click();
+  await pg.waitForFunction(t => document.querySelector('[data-version]')?.textContent.includes(t), v.slice(0, 6), { timeout: 8000 });
+  await pg.close();
+});

@@ -24,8 +24,15 @@ export async function render(root, _params, ctx) {
       <input type="file" accept=".csv,text/csv,text/plain" data-catalog-input hidden>
     </div>
     <p class="muted" style="margin-top:18px">Everything Night Rx saves stays on this phone. Use Export in the count log to take counts elsewhere.</p>
+    <p class="muted" data-version style="margin-top:6px">Version: checking</p>
   </div>`);
   view.append(form);
+  // the offline copy is stored under the version name, so this shows what is really running
+  const vEl = form.querySelector('[data-version]');
+  (window.caches ? caches.keys() : Promise.resolve([])).then(keys => {
+    const k = keys.find(n => n.startsWith('night-rx-'));
+    vEl.textContent = k ? `Version ${k.slice(9, 15)}` : 'Version: not installed for offline use yet';
+  }).catch(() => { vEl.textContent = 'Version unknown'; });
   root.append(view);
 
   const preview = form.querySelector('[data-preview]');
