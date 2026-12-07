@@ -7,7 +7,7 @@
 //   4. isolated blobs count as one pill; piles are explained by placing the learned pill shape
 //   5. whatever pill material is left over is counted by area and flagged doubtful
 import { open, erode, dilate, distSq, distanceTransform, label, fillEnclosed, grayOpen, grayClose, median, percentile, kmeans } from './morph.js';
-import { resample, toLab, analyze, findCandidates } from './mask.js';
+import { resample, normalize, toLab, analyze, findCandidates } from './mask.js';
 import { blobStats, singleStats, meanTemplate, barTemplate, buildKernels, placeTemplates, MAX_ASPECT } from './split.js';
 
 const TAU = 0.72, LAM = 0.3, L_WEIGHT = 0.4, CREVICE = 12;
@@ -30,7 +30,8 @@ function splitByKMeans(xs, ys, k) {
 export function countPills(image, opts = {}) {
   const trayOnly = opts.trayOnly !== false;
   const img = resample(image), { w, h, scale } = img, n = w * h;
-  const empty = reason => ({ count: 0, pills: [], scale, reason });
+  const empty = reason => ({ count: 0, pills: [], scale, reason, uncertain: [] });
+  const norm = normalize(img);
   const an = analyze(img);
   if (!an) return empty('no-tray');
   const cd = findCandidates(img, an);
@@ -64,7 +65,13 @@ export function countPills(image, opts = {}) {
   const pills = [];
   const add = (x, y, doubtful) => pills.push({ x: x / scale, y: y / scale, doubtful });
   const finish = extra => {
-    const out = { count: pills.length, pills, scale, reason: pills.length ? null : 'no-pills' };
+    // reasons the count deserves a careful look; the screen shows a banner when there are any
+    const uncertain = [];
+    if (norm.gain !== 1 || norm.cast !== 1 || norm.clipped > 0.003) uncertain.push('lighting');
+    const doubtful = pills.filter(p => p.doubtful).length;
+    if (pills.length >= 8 && doubtful > 0.25 * pills.length) uncertain.push('many-doubtful');
+    if (extra && extra.areaUnits !== undefined && Math.abs(extra.areaUnits - pills.length) > Math.max(3, 0.18 * pills.length)) uncertain.push('area');
+    const out = { count: pills.length, pills, scale, reason: pills.length ? null : 'no-pills', uncertain };
     if (opts.debug) out.debug = { bright, tsize, ...extra };
     return out;
   };
@@ -139,16 +146,18 @@ export function countPills(image, opts = {}) {
 
   // isolated blobs are one pill each; everything else is a pile
   const multiIds = new Set();
+  let areaUnits = 0;
   for (const b of fin.blobs) {
     const f = scaleAt(b.cy), r = b.a / (A1 * f * f);
     if (r < 0.45 || b.th < 0.6 * TH * f) continue;
     const atEdge = edge10[Math.round(b.cy) * w + Math.round(b.cx)];
     if (trayOnly && r < 0.7 && atEdge) continue;
+    areaUnits += r;
     if (r < 1.45 && b.sol > 0.85 && b.len < 1.3 * LEN) { add(b.cx, b.cy, r < 0.6 || r > 1.3); continue; }
     if (trayOnly && r > 3.5 && b.sol > 0.8 && b.th > 1.5 * TH) {
       let touches = false;
       for (let y = b.y0; y <= b.y1 && !touches; y++) for (let x = b.x0; x <= b.x1; x++) if (fin.labels[y * w + x] === b.id && edge10[y * w + x]) { touches = true; break; }
-      if (touches) continue;                         // big featureless slab at the rim, not a pile
+      if (touches) { areaUnits -= r; continue; }     // big featureless slab at the rim, not a pile
     }
     multiIds.add(b.id);
   }
@@ -176,5 +185,5 @@ export function countPills(image, opts = {}) {
       if (k === 1) add(cx, cy, true); else for (const [x, y] of splitByKMeans(gx[l], gy[l], k)) add(x, y, true);
     }
   }
-  return finish({ A1, wid: WID, len: LEN, singles: ss.blobs.length });
+  return finish({ A1, wid: WID, len: LEN, singles: ss.blobs.length, areaUnits });
 }

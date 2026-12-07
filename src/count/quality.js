@@ -1,17 +1,19 @@
 // Quick checks that a photo is worth counting, so a bad shot gets a "retake" prompt
 // instead of a confident wrong number.
-import { resample, analyze, findCandidates } from './mask.js';
+import { resample, normalize, analyze, findCandidates } from './mask.js';
 import { percentile } from './morph.js';
 
 const DARK_MEAN = 0.2;        // mean brightness (0-1) below this is too dark; test photos sit at 0.39-0.55
+const BRIGHT_CLIP = 0.003;     // share of pixels blown out to pure white; test photos are under 0.0005
 const BLUR_RATIO = 0.16;      // edge strength / contrast; sharp photos are 0.25+, a 4 px blur is ~0.13
 
-/** @returns {{ok: boolean, reason: null|'dark'|'no-tray'|'blurry'}} */
+/** @returns {{ok: boolean, reason: null|'dark'|'bright'|'no-tray'|'blurry'}} */
 export function photoQuality(image) {
   const img = resample(image), { w, h } = img, n = w * h, Y = new Float32Array(n);
   let mean = 0;
   for (let i = 0; i < n; i++) { Y[i] = 0.299 * img.r[i] + 0.587 * img.g[i] + 0.114 * img.b[i]; mean += Y[i]; }
   if (mean / n < DARK_MEAN) return { ok: false, reason: 'dark' };
+  if (normalize(img).clipped > BRIGHT_CLIP) return { ok: false, reason: 'bright' };
   const an = analyze(img), cd = an && findCandidates(img, an);
   if (!cd) return { ok: false, reason: 'no-tray' };
   const grad = [], lum = [];

@@ -3,7 +3,7 @@
 // Model: every tray pixel is (tray colour x a) + (white x b) — shading plus glare. Pixels that do not
 // fit that model are pill candidates ("class A"). Pills with the tray's own hue (blue or purple on a
 // blue tray) fit the model but are much brighter, so they are found by local brightness instead.
-import { open, label, convexHull, fillConvex, grayOpen, gaussianBlur, median, otsu } from './morph.js';
+import { open, label, convexHull, fillConvex, grayOpen, gaussianBlur, median, percentile, otsu } from './morph.js';
 
 export const WORK_SIDE = 800;      // all thresholds below are tuned for this working size
 const RES_T = 0.06;                // max distance from the tray/glare model for a tray pixel (linear RGB)
@@ -81,6 +81,36 @@ export function analyze(img) {
     alpha[i] = a; beta[i] = b; res[i] = Math.sqrt(dr * dr + dg * dg + db * db);
   }
   return { alpha, beta, res, T };
+}
+
+const WHITE_REF = 0.86;        // linear level of the brightest neutral things (white pills, counter, glare) in a well-exposed photo
+
+/**
+ * Bring a photo to the exposure and colour balance the thresholds were tuned at, using the photo's own references:
+ * the brightest neutral pixels for exposure, and the tint of glare on the tray for a warm or cool cast.
+ * Mutates img. Returns {gain, cast, clipped} (clipped = share of pixels blown out to pure white).
+ */
+export function normalize(img) {
+  const n = img.w * img.h, info = { gain: 1, cast: 1, clipped: 0 };
+  let clip = 0;
+  for (let i = 0; i < n; i++) if (img.r[i] > 0.985 && img.g[i] > 0.985 && img.b[i] > 0.985) clip++;
+  info.clipped = clip / n;
+  const an = analyze(img);
+  if (!an) return info;
+  const bright = [], tint = [];
+  for (let i = 0; i < n; i += 3) {
+    const a = an.alpha[i], b = an.beta[i];
+    if (a < 0.15 && b > 0.2) bright.push(b);
+    else if (a >= 0.3 && b >= 0.1 && b <= 0.6 && an.res[i] <= 0.1) { const g = lin(img.g[i]) - a * an.T[1]; if (g > 1e-3) tint.push((lin(img.r[i]) - a * an.T[0]) / g); }
+  }
+  // the tray is almost pure blue, so glare on it shows the light's red/green balance; blue is assumed to move the opposite way
+  if (tint.length >= 400) { const rho = median(tint); if (Math.abs(rho - 1) > 0.06) info.cast = Math.min(1.5, Math.max(0.67, rho)); }
+  if (bright.length >= 0.003 * n / 3) { const p99 = percentile(bright, 99); if (p99 < 0.72 || p99 > 0.92) info.gain = Math.min(2.5, Math.max(0.6, WHITE_REF / p99)); }
+  if (info.gain !== 1 || info.cast !== 1) {
+    const gr = info.gain / info.cast, gb = info.gain * info.cast, f = (v, k) => Math.pow(Math.min(1, lin(v) * k), 1 / 2.2);
+    for (let i = 0; i < n; i++) { img.r[i] = f(img.r[i], gr); img.g[i] = f(img.g[i], info.gain); img.b[i] = f(img.b[i], gb); }
+  }
+  return info;
 }
 
 /** Tray region plus candidate pill pixels.
