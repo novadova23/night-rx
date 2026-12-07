@@ -2,8 +2,8 @@
 import { h, esc } from './dom.js';
 import { paintIcons } from './icons.js';
 import { decodeBarcode, ndcCandidatesFromUpc } from '../scan/barcode.js';
-import { findByNdc } from '../data/catalog.js';
-import { canvasToBlob } from './photo.js';
+import { resolveScan } from '../data/lookup.js';
+import { canvasToBlob, decodePhoto } from './photo.js';
 
 export async function render(root, params, ctx) {
   const view = h(`<div data-screen="camera" class="cam">
@@ -25,12 +25,36 @@ export async function render(root, params, ctx) {
   const showScan = () => {
     if (!scan) { chip.hidden = true; return; }
     chip.hidden = false;
-    chip.innerHTML = `<span class="ico" data-ico="barcode"></span><span>${scan.product ? `${esc(scan.product.name)} ${esc(scan.product.strength)}` : `Barcode read: NDC ${esc(scan.candidates[0] || scan.upc)}. Not on your list yet.`}</span>`;
+    const label = scan.product ? `${esc(scan.product.name)} ${esc(scan.product.strength)}` : scan.looking ? 'Barcode read. Looking it up' : `Barcode read (NDC ${esc(scan.candidates[0] || scan.upc)}). Not on your list.`;
+    chip.innerHTML = `<span class="ico" data-ico="barcode"></span><span class="grow">${label}</span>
+      <button type="button" class="chip-btn" data-name>${scan.product ? 'Change' : 'Name this drug'}</button><button type="button" class="chip-btn" data-clear aria-label="Clear the scanned drug">Clear</button>`;
     paintIcons(chip);
+    chip.querySelector('[data-name]').addEventListener('click', () => { busy = true; ctx.navigate('product', { scan }, { replace: true }); });
+    chip.querySelector('[data-clear]').addEventListener('click', () => { scan = null; showScan(); });
   };
   showScan();
 
-  const go = blob => { if (!busy) { busy = true; ctx.navigate('result', { blob, scan }, { replace: true }); } };
+  async function onBarcode(code) {
+    if (scan && scan.upc === code) return;
+    const mine = scan = { upc: code, candidates: ndcCandidatesFromUpc(code), product: null, looking: true };
+    if (navigator.vibrate) navigator.vibrate(30);
+    showScan();
+    const product = await resolveScan(mine, ctx.store);
+    if (scan !== mine || gone) return;
+    scan = { upc: mine.upc, candidates: mine.candidates, product };
+    showScan();
+  }
+
+  // a photo of a barcode is a scan; anything else is a tray to count
+  const go = async blob => {
+    if (busy) return;
+    busy = true;
+    try {
+      const { imageData } = await decodePhoto(blob, 1200), code = decodeBarcode(imageData);
+      if (code) { busy = false; input.value = ''; return onBarcode(code); }
+    } catch { /* not decodable here: let the result screen report it */ }
+    ctx.navigate('result', { blob, scan: scan ? { upc: scan.upc, candidates: scan.candidates, product: scan.product } : null }, { replace: true });
+  };
 
   async function start() {
     stop();
@@ -66,16 +90,11 @@ export async function render(root, params, ctx) {
   view.querySelector('[aria-label="Switch camera"]').addEventListener('click', () => { facing = facing === 'environment' ? 'user' : 'environment'; start(); });
 
   // look for a bottle barcode a few times a second
-  const catalog = await ctx.store.getCatalog();
   timer = setInterval(() => {
     const c = grab(900);
     if (!c || busy) return;
     const code = decodeBarcode(c.getContext('2d').getImageData(0, 0, c.width, c.height));
-    if (!code || (scan && scan.upc === code)) return;
-    const candidates = ndcCandidatesFromUpc(code);
-    scan = { upc: code, candidates, product: findByNdc(catalog, candidates) };
-    if (navigator.vibrate) navigator.vibrate(30);
-    showScan();
+    if (code) onBarcode(code);
   }, 450);
 
   start();

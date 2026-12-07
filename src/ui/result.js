@@ -3,6 +3,7 @@ import { h, esc, header, fmtDate, fmtTime, fmtNdc } from './dom.js';
 import { paintIcons } from './icons.js';
 import { decodePhoto, canvasToBlob, scaled, DOT_COLORS, dotDiameter } from './photo.js';
 import { countInWorker } from './counter.js';
+import { fetchDailyMedImage } from '../data/lookup.js';
 
 const REJECT = {
   dark: ['This photo is too dark', 'Turn on more light or move away from your own shadow, then retake.'],
@@ -20,6 +21,20 @@ export async function render(root, params, ctx) {
       <div class="name">${product ? `${esc(product.name)} ${esc(product.strength)}` : 'Unlisted product'}</div>
       <div class="muted">NDC ${esc(product ? fmtNdc(product.ndc) : scan.candidates[0] || scan.upc)}</div>
       ${last ? `<div class="muted" style="color:var(--teal-light)">Last count ${last.count} · ${esc(fmtDate(last.ts))}</div>` : ''}</div></div>`));
+  }
+  const urls = [];
+  if (product) {
+    // bottle picture: kept on the phone once seen; fetched from DailyMed when there is signal
+    const key = 'bottle:' + product.ndc, slot = view.querySelector('[data-bottle]');
+    const showBottle = b => { const u = URL.createObjectURL(b); urls.push(u); slot.innerHTML = '<img alt="Stock bottle label">'; slot.firstChild.src = u; };
+    ctx.store.getImage(key).then(async have => {
+      if (have) return showBottle(have);
+      if (!navigator.onLine) return;
+      for (const ndc of [...scan.candidates, fmtNdc(product.ndc)]) {
+        const img = await fetchDailyMedImage(ndc);
+        if (img) { try { await ctx.store.putImage(key, img); } catch { /* still show it */ } if (slot.isConnected) showBottle(img); return; }
+      }
+    }).catch(() => {});
   }
   const stage = h('<div class="stage" data-stage></div>');
   const tally = h(`<div class="tally"><span class="muted">${esc(fmtDate(now))} ${esc(fmtTime(now))}${ctx.settings.user ? ' · ' + esc(ctx.settings.user) : ''}</span><span><span class="check" data-check></span> <span class="n" data-count>0</span></span></div>`);
@@ -119,5 +134,5 @@ export async function render(root, params, ctx) {
   run(false);
   const onResize = () => paint();
   addEventListener('resize', onResize);
-  return () => removeEventListener('resize', onResize);
+  return () => { removeEventListener('resize', onResize); urls.forEach(u => URL.revokeObjectURL(u)); };
 }
