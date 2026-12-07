@@ -10,7 +10,7 @@ export async function render(root, params, ctx) {
   const view = h(`<div data-screen="camera" class="cam">
     <div class="cam-top"><span style="width:48px"></span><p class="cam-prompt">Scan the bottle or count the pills</p>
       <button type="button" class="round" aria-label="Switch camera"><span class="ico" data-ico="rotate"></span></button></div>
-    <div class="cam-view"><video playsinline muted autoplay></video><div class="cam-msg" hidden></div><div class="scan-chip" hidden></div></div>
+    <div class="cam-view"><video playsinline webkit-playsinline muted></video><div class="cam-msg" hidden></div><button type="button" class="cam-tap" hidden>Tap to start the camera</button><div class="scan-chip" hidden></div></div>
     <div class="sheet" data-help hidden><strong>For a good count</strong><ul><li>Spread the pills in one layer on the blue tray.</li><li>Hold the phone flat above the tray so the whole tray shows.</li><li>Tilt away from bright glare if you can.</li><li>To log a count under a drug, point at the bottle's barcode first.</li></ul></div>
     <div class="cam-controls">
       <button type="button" class="round" aria-label="Choose a photo"><span class="ico" data-ico="camera"></span></button>
@@ -20,7 +20,7 @@ export async function render(root, params, ctx) {
     <input type="file" accept="image/*" data-photo-input hidden>
   </div>`);
   root.append(view);
-  const video = view.querySelector('video'), msg = view.querySelector('.cam-msg'), chip = view.querySelector('.scan-chip'), input = view.querySelector('[data-photo-input]');
+  const video = view.querySelector('video'), tap = view.querySelector('.cam-tap'), msg = view.querySelector('.cam-msg'), chip = view.querySelector('.scan-chip'), input = view.querySelector('[data-photo-input]');
   let stream = null, facing = 'environment', scan = params.scan || null, timer = null, gone = false, busy = false;
 
   const showScan = () => {
@@ -65,28 +65,53 @@ export async function render(root, params, ctx) {
   };
 
   const live = () => !!stream && stream.getVideoTracks().some(t => t.readyState === 'live');
+  // iPhone: the preview must be muted and inline, and a start without a tap can be refused, leaving a black box
+  video.muted = true; video.setAttribute('playsinline', ''); video.setAttribute('webkit-playsinline', '');
+  const play = async () => {
+    try { await video.play(); } catch { /* refused until the user taps */ }
+    const ok = !video.paused;
+    tap.hidden = ok || !stream;
+    return ok;
+  };
+  tap.addEventListener('click', () => play());
+  video.addEventListener('playing', () => { tap.hidden = true; });
+  const ask = async () => {
+    const tries = [
+      { audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1440 } } },
+      { audio: false, video: { facingMode: facing } },
+      { audio: false, video: true },
+    ];
+    let err;
+    for (const c of tries) { try { return await navigator.mediaDevices.getUserMedia(c); } catch (e) { err = e; if (e && e.name === 'NotAllowedError') break; } }
+    throw err;
+  };
   async function start() {
     stop();
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('no camera api');
-      const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 2560 }, height: { ideal: 1920 } } });
+      const s = await ask();
       if (gone) { for (const t of s.getTracks()) t.stop(); return; }
       stream = s;
       for (const t of s.getVideoTracks()) t.addEventListener('ended', () => { if (!gone && !document.hidden && stream === s) start(); });
       video.srcObject = stream; msg.hidden = true;
-      await video.play().catch(() => {});
-    } catch {
-      msg.hidden = false; msg.textContent = 'Camera not available here. Tap the shutter to take or choose a photo.';
+      if (video.readyState < 1) await new Promise(r => { video.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 1500); });
+      await play();
+    } catch (e) {
+      tap.hidden = true;
+      msg.hidden = false;
+      msg.textContent = e && e.name === 'NotAllowedError'
+        ? 'Camera access is off for this app. Allow the camera in Settings (Safari → Camera), or tap the shutter to take a photo.'
+        : 'Camera not available here. Tap the shutter to take or choose a photo.';
     }
   }
-  function stop() { if (stream) for (const t of stream.getTracks()) t.stop(); stream = null; }
+  function stop() { if (stream) for (const t of stream.getTracks()) t.stop(); stream = null; tap.hidden = true; }
   // iOS stops the camera when the app is backgrounded or the phone locks; bring it back when we are visible again
   const onVisible = () => { if (!gone && !document.hidden && !live()) start(); };
   document.addEventListener('visibilitychange', onVisible);
 
   const grab = maxSide => {
     const vw = video.videoWidth, vh = video.videoHeight;
-    if (!live() || !vw) return null;
+    if (!live() || !vw || video.paused) return null;
     const s = Math.min(1, maxSide / Math.max(vw, vh)), c = document.createElement('canvas');
     c.width = Math.round(vw * s); c.height = Math.round(vh * s);
     c.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, c.width, c.height);

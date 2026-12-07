@@ -7,9 +7,10 @@
 //   4. isolated blobs count as one pill; piles are explained by placing the learned pill shape
 //   5. whatever pill material is left over is counted by area and flagged doubtful
 import { open, erode, dilate, distSq, distanceTransform, label, fillEnclosed, grayOpen, grayClose, median, percentile, kmeans } from './morph.js';
-import { resample, normalize, toLab, analyze, findCandidates } from './mask.js';
+import { resample, normalize, toLab, analyze, findCandidates, darkTray } from './mask.js';
 import { blobStats, singleStats, meanTemplate, barTemplate, buildKernels, placeTemplates, MAX_ASPECT } from './split.js';
 
+const DARK_TINT = 4.5;   // dark trays: a blob's mean a*/b* must be this close to the isolated pills' (Lab units)
 const TAU = 0.72, LAM = 0.3, L_WEIGHT = 0.4, CREVICE = 12;
 const SCALES = [0.75, 0.85, 0.95, 1.05, 1.15, 1.25];
 
@@ -32,10 +33,8 @@ export function countPills(image, opts = {}) {
   const img = resample(image), { w, h, scale } = img, n = w * h;
   const empty = reason => ({ count: 0, pills: [], scale, reason, uncertain: [] });
   const norm = normalize(img);
-  const an = analyze(img);
-  if (!an) return empty('no-tray');
-  const cd = findCandidates(img, an);
-  if (!cd) return empty('no-tray');
+  let an = analyze(img), cd = an && findCandidates(img, an);
+  if (!cd) { const dk = darkTray(img); if (!dk) return empty('no-tray'); ({ an, cd } = dk); }
   const { hull, tsize, bright, trayish } = cd;
 
   const minPill = Math.max(30, 0.0004 * tsize * tsize);   // a pill is at least ~2% of the tray's width; smaller blobs are specks
@@ -87,6 +86,7 @@ export function countPills(image, opts = {}) {
     if (trayOnly) m = keepOnFloor(m, true);
     for (const b of blobStats(m, w, h, distanceTransform(m, w, h)).blobs) {
       if (b.a < minPill || b.a > maxPill || b.sol < 0.88 || b.len > MAX_ASPECT * b.wid) continue;
+      if (b.x0 <= 1 || b.y0 <= 1 || b.x1 >= w - 2 || b.y1 >= h - 2) continue;      // cut off by the frame: rim glare, not a pill
       if (trayOnly && edge10[Math.round(b.cy) * w + Math.round(b.cx)]) continue;
       add(b.cx, b.cy, true);
     }
@@ -96,7 +96,7 @@ export function countPills(image, opts = {}) {
   const lab = toLab(img);
 
   // keep only material whose colour matches the isolated pills (drops glare, fingers, the counter)
-  if (!bright) {
+  if (!bright || cd.dark) {
     const sm = new Uint8Array(n), ids = new Set(st.ss.blobs.map(b => b.id));
     for (let i = 0; i < n; i++) sm[i] = ids.has(st.labels[i]) ? 1 : 0;
     const inner = erode(sm, w, h, 3), idx = [];
@@ -111,7 +111,15 @@ export function countPills(image, opts = {}) {
       const dist = i => { let m = Infinity; for (const c of centers) { const d = Math.hypot(lab.L[i] * L_WEIGHT - c[0], lab.A[i] - c[1], lab.B[i] - c[2]); if (d < m) m = d; } return m; };
       const tol = Math.min(30, Math.max(14, percentile(idx.map(dist), 85) * 1.5));
       const kept = new Uint8Array(n);
-      for (let i = 0; i < n; i++) kept[i] = fg[i] && dist(i) < tol ? 1 : 0;
+      if (cd.dark) {
+        // dark tray: pill brightness varies with shade, so judge whole blobs by majority (drops glare streaks, keeps shaded pills)
+        // and by mean tint, which is steady across a pill even when its brightness is not: glare on black plastic is bluer than any pill
+        const cl = label(fg, w, h, 8), ok = new Int32Array(cl.n + 1), sa = new Float64Array(cl.n + 1), sb = new Float64Array(cl.n + 1);
+        for (let i = 0; i < n; i++) { const l = cl.labels[i]; if (!l) continue; sa[l] += lab.A[i]; sb[l] += lab.B[i]; if (dist(i) < tol) ok[l]++; }
+        const ca = median(idx.map(i => lab.A[i])), cb = median(idx.map(i => lab.B[i]));
+        const good = l => ok[l] >= 0.5 * cl.area[l] && Math.hypot(sa[l] / cl.area[l] - ca, sb[l] / cl.area[l] - cb) <= DARK_TINT;
+        for (let i = 0; i < n; i++) { const l = cl.labels[i]; kept[i] = l && good(l) ? 1 : 0; }
+      } else for (let i = 0; i < n; i++) kept[i] = fg[i] && dist(i) < tol ? 1 : 0;
       fg = kept;
     }
   }

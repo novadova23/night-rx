@@ -123,3 +123,23 @@ test('"Count anyway" on a dark photo keeps a warning on screen and on the saved 
   assert.match(await p.locator('[data-row]').first().textContent(), /dark photo/);
   assert.deepEqual(ph.errors.filter(e => !/net::ERR_FAILED|Failed to load resource/.test(e)), []);
 });
+
+test('when the phone blocks the live preview from starting, a tap starts it', async () => {
+  const pg = await ph.context.newPage();
+  await pg.addInitScript(() => {
+    window.__plays = 0;
+    const real = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () { window.__plays++; return window.__plays === 1 ? Promise.reject(new DOMException('needs a tap', 'NotAllowedError')) : real.call(this); };
+  });
+  await pg.goto(server.url + '/index.html');
+  await pg.waitForSelector('[data-screen="home"]');
+  await pg.locator('nav[aria-label="Main"]').getByRole('button', { name: 'Count', exact: true }).click();
+  const btn = pg.getByRole('button', { name: /Tap to start the camera/ });
+  await btn.waitFor({ timeout: 5000 });
+  await pg.waitForTimeout(400);                                   // let the screen finish sliding in
+  const r = await btn.boundingBox();
+  await pg.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2);
+  await pg.waitForFunction(() => { const v = document.querySelector('video'); return v && !v.paused && v.videoWidth > 0; });
+  await btn.waitFor({ state: 'hidden', timeout: 3000 });
+  await pg.close();
+});

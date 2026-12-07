@@ -6,6 +6,7 @@
 import { open, label, convexHull, fillConvex, grayOpen, gaussianBlur, median, percentile, otsu } from './morph.js';
 
 export const WORK_SIDE = 800;      // all thresholds below are tuned for this working size
+const DARK_CUT = 0.5;              // dark trays: cut between floor/pill Otsu level and bright pill level (0-1)
 const RES_T = 0.06;                // max distance from the tray/glare model for a tray pixel (linear RGB)
 
 /** Resample an RGBA image so its long side is WORK_SIDE. Returns {r,g,b: Float32Array (0-1, gamma), w, h, scale}. */
@@ -166,4 +167,50 @@ export function findCandidates(img, an) {
     for (let i = 0; i < n; i++) { candA[i] = hull[i] && clsA[i] ? 1 : 0; candB[i] = hull[i] && clsB[i] ? 1 : 0; }
   }
   return { hull, tsize, bright, candA, candB, trayish };
+}
+
+/**
+ * Dark (black or charcoal) tray: a large dark, near-neutral region with brighter pills on it.
+ * Returns an analyze()-shaped model plus findCandidates()-shaped candidates, or null when there is no dark tray.
+ * Pills are what stands out bright against the local tray floor (white top-hat of lightness, Otsu threshold).
+ */
+export function darkTray(img) {
+  const { w, h } = img, n = w * h, Y = new Float32Array(n), dark = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const R = img.r[i], G = img.g[i], B = img.b[i], mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+    Y[i] = 0.299 * R + 0.587 * G + 0.114 * B;
+    dark[i] = mx < 0.32 && mx - mn < 0.12 ? 1 : 0;
+  }
+  const comps = label(open(dark, w, h, 5), w, h, 8);
+  if (!comps.n) return null;
+  let big = 1;
+  for (let l = 2; l <= comps.n; l++) if (comps.area[l] > comps.area[big]) big = l;
+  if (comps.area[big] < 0.3 * n) return null;
+  const pts = [];
+  for (let y = comps.minY[big]; y <= comps.maxY[big]; y++) {
+    let x0 = -1, x1 = -1;
+    for (let x = comps.minX[big]; x <= comps.maxX[big]; x++) if (comps.labels[y * w + x] === big) { if (x0 < 0) x0 = x; x1 = x; }
+    if (x0 >= 0) { pts.push([x0, y]); if (x1 !== x0) pts.push([x1, y]); }
+  }
+  const hull = fillConvex(convexHull(pts), w, h);
+  let hullArea = 0; for (let i = 0; i < n; i++) hullArea += hull[i];
+  if (hullArea < 0.3 * n) return null;
+  const tsize = Math.sqrt(hullArea);
+  const sm = Y, bg = grayOpen(sm, w, h, Math.round(0.12 * tsize) | 1);
+  const vals = [];
+  for (let i = 0; i < n; i += 2) if (hull[i]) vals.push(sm[i] - bg[i]);
+  // Otsu splits floor from pills; touching pills on a dark tray are only separated by a thin dim seam,
+  // so cut well up toward the pills' own brightness
+  const o = Math.max(0.12, otsu(vals)), hi = percentile(vals.filter(v => v > o), 90);
+  const thr = o + DARK_CUT * Math.max(0, hi - o);
+  const candA = new Uint8Array(n), candB = new Uint8Array(n), trayish = new Uint8Array(n);
+  const alpha = new Float32Array(n), beta = new Float32Array(n), res = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const pill = hull[i] && sm[i] - bg[i] > thr;
+    candA[i] = pill ? 1 : 0;
+    trayish[i] = !pill && dark[i] ? 1 : 0;
+    // floor pixels fit the "tray" model perfectly; everything else does not (keeps the clean-floor tests meaningful)
+    alpha[i] = trayish[i] ? 1 : 0; res[i] = trayish[i] ? 0 : 1;
+  }
+  return { an: { alpha, beta, res, T: [0, 0, 0] }, cd: { hull, tsize, bright: true, dark: true, candA, candB, trayish } };
 }
