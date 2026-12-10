@@ -25,7 +25,9 @@ export async function render(root, _p, ctx) {
     const a = X.drugs.indexOf(f.querySelector('[data-a]').value), b = X.drugs.indexOf(f.querySelector('[data-b]').value), out = f.querySelector('[data-xreact-out]');
     if (a < 0 || b < 0) { out.innerHTML = '<p class="muted">Choose two drugs.</p>'; return; }
     if (a === b) { out.innerHTML = '<div class="warn">Same drug.</div>'; return; }
-    const [cls, label, text] = MEAN[X.m[a][b]] || MEAN[''];
+    // the chart is not perfectly symmetric; show the stronger warning of the two directions
+    const rank = v => (v === 'X' ? 2 : v === '!' ? 1 : 0), v = rank(X.m[a][b]) >= rank(X.m[b][a]) ? X.m[a][b] : X.m[b][a];
+    const [cls, label, text] = MEAN[v] || MEAN[''];
     out.innerHTML = `<div class="verdict ${cls}"><strong>${label}</strong><br>${text}</div>`;
   };
   f.addEventListener('change', show); show();

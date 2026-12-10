@@ -19,7 +19,7 @@ export async function render(root, _p, ctx) {
     }
     if (!all.length) view.append(h('<div class="empty">No numbers yet. Add one below, or load your setup file in Settings.</div>'));
     const add = h(`<form class="card" data-add><h2 style="margin-top:0">Add a number</h2>
-      <label class="field"><span>Name</span><input aria-label="Contact name" required></label>
+      <label class="field"><span>Name</span><input type="text" aria-label="Contact name" required></label>
       <label class="field"><span>Number</span><input type="tel" aria-label="Contact number" required></label>
       <label class="check-row"><input type="checkbox" aria-label="This is a fax number"><span>Fax number</span></label>
       <button class="btn" style="width:100%;margin-top:8px">Add</button></form>`);

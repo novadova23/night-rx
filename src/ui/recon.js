@@ -2,7 +2,7 @@
 import { h, esc, header } from './dom.js';
 import { refNote, needPack } from './ref.js';
 
-const FIELDS = [['recon', 'Reconstitute'], ['diluent', 'Diluent'], ['volume', 'Bag / concentration'], ['prep', 'Preparation'], ['risk', 'Risk level'], ['roomTemp', 'Room temp dating'], ['fridge', 'Refrigerated dating'], ['rate', 'Rate (mL/hr)'], ['time', 'Infusion time (min)']];
+const FIELDS = [['recon', 'Reconstitute'], ['diluent', 'Diluent'], ['volume', 'Bag / concentration'], ['prep', 'Preparation'], ['risk', 'Risk level'], ['roomTemp', 'Room temp dating'], ['fridge', 'Refrigerated dating'], ['rate', 'Rate (mL/hr)'], ['time', 'Infusion time (min)'], ['reference', 'Source']];
 
 export async function render(root, _p, ctx) {
   const view = h('<div data-screen="recon"></div>');

@@ -72,7 +72,7 @@ p { margin: 0; }
 .card { background: var(--tile); border-radius: var(--radius); padding: 12px; }
 .field { display: block; margin-top: 12px; }
 .field > span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
-input[type="text"], input[type="search"], textarea { width: 100%; background: var(--tile); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; min-height: 44px; -webkit-user-select: text; user-select: text; }
+input[type="text"], input[type="search"], input[type="tel"], input[type="number"], input[type="datetime-local"], select, textarea { width: 100%; background: var(--tile); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; min-height: 44px; -webkit-user-select: text; user-select: text; }
 textarea { resize: none; }
 .warn { background: var(--amber-dark); color: var(--amber-light); border-radius: var(--radius); padding: 12px 14px; font-size: 14px; }
 

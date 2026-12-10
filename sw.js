@@ -1,6 +1,6 @@
 // Service worker: after the first visit the whole app is served from the phone, so it works with no signal.
 // The two constants below are written by tools/build-sw.mjs — run it after adding or changing files.
-const VERSION = '8a9a259a6897';
+const VERSION = 'd30c4bfe03cf';
 const FILES = [
   './',
   './icons/icon-180.png',
