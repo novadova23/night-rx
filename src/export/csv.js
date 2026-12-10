@@ -31,3 +31,21 @@ export function flagChanges(records) {
   }
   return out;
 }
+
+/**
+ * Count-book export: every line of every book in book order with its latest count (blank if not counted),
+ * then counted drugs that are in no book. Header: Book,Line,Medication,NDC,Count,Date,Time,User,Memo.
+ */
+export function countsToBookCsv(records, catalog) {
+  const latest = new Map();
+  for (const r of records) if (r.ndc && (!latest.has(r.ndc) || latest.get(r.ndc).ts < r.ts)) latest.set(r.ndc, r);
+  const rows = [], inBook = new Set();
+  const tail = r => (r ? [r.count, date(r.ts), time(r.ts), r.user || '', [r.memo, r.forced ? `(counted from a ${r.forced} photo)` : ''].filter(Boolean).join(' ')] : ['', '', '', '', '']);
+  for (const p of catalog) {
+    if (!p.book) continue;
+    inBook.add(p.ndc);
+    rows.push([p.book, p.line, p.name, ndcText(p.ndc), ...tail(latest.get(p.ndc))]);
+  }
+  for (const [ndc, r] of latest) if (!inBook.has(ndc)) rows.push(['(not in a count book)', '', drugLabel(r), ndcText(ndc), ...tail(r)]);
+  return ['Book,Line,Medication,NDC,Count,Date,Time,User,Memo', ...rows.map(row => row.map(cell).join(','))].join('\r\n') + '\r\n';
+}

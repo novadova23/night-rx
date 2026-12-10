@@ -28,6 +28,6 @@ test('IndexedDB store: save, dedupe, filter, update, settings, images survive a 
     return { order: all.map(r => r.id), memo: all.find(r => r.id === 'a').memo, byNdc: (await s.listCounts({ ndc: '00093035010' })).length,
       settings: await s.getSettings(), img: await img.text(), missing: await s.getImage('zz'), catalog: (await s.getCatalog()).length, noProduct: await s.getProduct('x') };
   });
-  assert.deepEqual(got, { order: ['b', 'a'], memo: 'recount', byNdc: 1, settings: { user: '', dotColor: 'yellow', dotSize: 0.5, trayOnly: true }, img: 'hi', missing: null, catalog: 1, noProduct: null });
+  assert.deepEqual(got, { order: ['b', 'a'], memo: 'recount', byNdc: 1, settings: { user: '', dotColor: 'yellow', dotSize: 0.5, trayOnly: true, contacts: [] }, img: 'hi', missing: null, catalog: 1, noProduct: null });
   assert.deepEqual(ph.errors, []);
 });

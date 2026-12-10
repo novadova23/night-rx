@@ -1,6 +1,6 @@
 // Count log: history per drug, a detail view with the dotted photo, and exports.
 import { h, esc, header, fmtShort, fmtNdc } from './dom.js';
-import { countsToCsv, flagChanges, drugLabel } from '../export/csv.js';
+import { countsToCsv, countsToBookCsv, flagChanges, drugLabel } from '../export/csv.js';
 import { printRecords } from '../export/print.js';
 import { DOT_COLORS, dotDiameter } from './photo.js';
 
@@ -12,12 +12,14 @@ async function list(root, ctx) {
   const view = h('<div data-screen="log"></div>');
   view.append(header('Count log', ctx, { right: '<button type="button" class="btn" data-export>Export</button>' }));
   const records = await ctx.store.listCounts(), flags = flagChanges(records);
+  const catalog = await ctx.store.getCatalog(), books = catalog.filter(c => c.book);
   const sheet = h(`<div class="sheet" data-export-sheet hidden>
     <label class="check-row"><input type="checkbox" checked data-photos><span>Include photos in the PDF</span></label>
-    <button type="button" class="btn" data-csv>Spreadsheet (CSV)</button><button type="button" class="btn" data-pdf>PDF or print</button></div>`);
+    ${books.length ? '<button type="button" class="btn" data-books>Count books (CSV)</button>' : ''}<button type="button" class="btn" data-csv>Spreadsheet (CSV)</button><button type="button" class="btn" data-pdf>PDF or print</button></div>`);
   view.append(sheet);
   view.querySelector('[data-export]').addEventListener('click', () => { sheet.hidden = !sheet.hidden; });
-  sheet.querySelector('[data-csv]').addEventListener('click', () => shareCsv(records, ctx));
+  sheet.querySelector('[data-csv]').addEventListener('click', () => shareCsv(countsToCsv(records), 'counts', ctx));
+  sheet.querySelector('[data-books]')?.addEventListener('click', () => shareCsv(countsToBookCsv(records, catalog), 'count-books', ctx));
   sheet.querySelector('[data-pdf]').addEventListener('click', async () => {
     try { await printRecords(records, ctx.store, { photos: sheet.querySelector('[data-photos]').checked }); } catch (e) { ctx.toast('Could not prepare the PDF. ' + e.message, { error: true }); }
   });
@@ -25,7 +27,9 @@ async function list(root, ctx) {
   if (!records.length) view.append(h('<div class="empty" style="margin-top:14px">No counts saved yet.</div>'));
   const groups = new Map();
   for (const r of records) { const k = r.ndc || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
-  const order = [...groups.keys()].sort((a, b) => (a === '' ? -1 : b === '' ? 1 : drugLabel(groups.get(a)[0]).localeCompare(drugLabel(groups.get(b)[0]))));
+  // count-book order when the setup file has books, otherwise A-Z
+  const pos = new Map(books.map((c, i) => [c.ndc, i]));
+  const order = [...groups.keys()].sort((a, b) => (a === '' ? -1 : b === '' ? 1 : (pos.get(a) ?? 1e9) - (pos.get(b) ?? 1e9) || drugLabel(groups.get(a)[0]).localeCompare(drugLabel(groups.get(b)[0]))));
   for (const k of order) {
     const list = groups.get(k), g = h(`<section class="group" data-group><h2>${k ? esc(drugLabel(list[0])) : 'Unlabeled counts'}</h2>${k && /^\d{11}$/.test(k) ? `<p class="muted">NDC ${esc(fmtNdc(k))}</p>` : ''}<div class="rows"></div></section>`);
     for (const r of list) {
@@ -40,9 +44,9 @@ async function list(root, ctx) {
   root.append(view);
 }
 
-async function shareCsv(records, ctx) {
-  const d = new Date(), name = `night-rx-counts-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.csv`;
-  const file = new File([countsToCsv(records)], name, { type: 'text/csv' });
+async function shareCsv(text, kind, ctx) {
+  const d = new Date(), name = `night-rx-${kind}-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.csv`;
+  const file = new File([text], name, { type: 'text/csv' });
   try {
     if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Night Rx counts' }); return; }
   } catch (e) { if (e && e.name === 'AbortError') return; }

@@ -3,7 +3,7 @@
 // CountRecord = {id, clientId, ts, user, count, memo, ndc|null, product|null, photoKey|null, pills: [{x, y, doubtful}]}
 // Product     = {ndc (11 digits), name, strength, form}
 
-export const DEFAULT_SETTINGS = Object.freeze({ user: '', dotColor: 'teal', dotSize: 0.5, trayOnly: true });
+export const DEFAULT_SETTINGS = Object.freeze({ user: '', dotColor: 'teal', dotSize: 0.5, trayOnly: true, contacts: [] });
 
 const saveError = cause => Object.assign(new Error('Could not save to this phone. Check free storage and try again.'), { cause });
 const byNewest = (a, b) => b.ts - a.ts;
@@ -21,6 +21,8 @@ export class MemoryStore {
   async getProduct(ndc) { return this.products.get(ndc) || null; }
   putCatalog(list) { return this._w(() => { this.catalog = list.slice(); }); }
   async getCatalog() { return this.catalog.slice(); }
+  putPack(p) { return this._w(() => { this.pack = p; }); }
+  async getPack() { return this.pack || null; }
   putImage(key, blob) { return this._w(() => { this.images.set(key, blob); }); }
   async getImage(key) { return this.images.has(key) ? this.images.get(key) : null; }
 }
@@ -68,6 +70,8 @@ export class IdbStore {
   async getProduct(ndc) { return (await this._tx('products', 'readonly', tx => req(tx.objectStore('products').get(ndc)))) || null; }
   putCatalog(list) { return this._tx('kv', 'readwrite', tx => { tx.objectStore('kv').put(list, 'catalog'); }); }
   async getCatalog() { return (await this._tx('kv', 'readonly', tx => req(tx.objectStore('kv').get('catalog')))) || []; }
+  putPack(p) { return this._tx('kv', 'readwrite', tx => { tx.objectStore('kv').put(p, 'pack'); }); }
+  async getPack() { return (await this._tx('kv', 'readonly', tx => req(tx.objectStore('kv').get('pack')))) || null; }
   putImage(key, blob) { return this._tx('images', 'readwrite', tx => { tx.objectStore('images').put(blob, key); }); }
   async getImage(key) { return (await this._tx('images', 'readonly', tx => req(tx.objectStore('images').get(key)))) ?? null; }
 }

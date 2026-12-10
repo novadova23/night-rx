@@ -2,10 +2,10 @@
 import { h, esc, header, fmtShort } from './dom.js';
 
 const TILES = [
-  { label: 'IV tools', ico: 'drop', soon: 'Renal dosing, vancomycin and IV prep math arrive once the pharmacy protocols are loaded.' },
-  { label: 'Reconstitution', ico: 'flask', soon: 'Emergency IV reconstitution directions arrive once the pharmacy chart is loaded.' },
-  { label: 'Reference', ico: 'book', soon: 'Quick reference tables arrive in the next phase.' },
-  { label: 'Contacts', ico: 'phone', soon: 'Pharmacy, facility and emergency numbers arrive in the next phase.' },
+  { label: 'IV tools', ico: 'drop', to: 'iv' },
+  { label: 'Reconstitution', ico: 'flask', to: 'recon' },
+  { label: 'Reference', ico: 'book', to: 'refs' },
+  { label: 'Contacts', ico: 'phone', to: 'contacts' },
 ];
 
 export async function render(root, _params, ctx) {
@@ -14,8 +14,8 @@ export async function render(root, _params, ctx) {
 
   const tiles = h('<div class="tiles"></div>');
   for (const t of TILES) {
-    const b = h(`<button type="button" class="tile"><span class="ico" data-ico="${t.ico}"></span><span>${esc(t.label)}</span><span class="badge soon">Soon</span></button>`);
-    b.addEventListener('click', () => ctx.navigate('soon', { title: t.label, text: t.soon }));
+    const b = h(`<button type="button" class="tile"><span class="ico" data-ico="${t.ico}"></span><span>${esc(t.label)}</span></button>`);
+    b.addEventListener('click', () => ctx.navigate(t.to));
     tiles.append(b);
   }
   const logTile = h('<button type="button" class="tile wide"><span class="ico" data-ico="list"></span><span>Count log</span></button>');

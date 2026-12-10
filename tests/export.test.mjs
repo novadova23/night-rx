@@ -29,3 +29,25 @@ test('flagChanges marks a count more than 10% away from the previous count of th
   assert.deepEqual([f.get(a.id), f.get(b.id), f.get(c.id)], [80, undefined, undefined]);
   assert.equal(f.has(u1.id), false, 'unlabeled counts are different drugs and are never compared');
 });
+
+// ---- count books (Phase 2) ----
+import { countsToBookCsv } from '../src/export/csv.js';
+import { samplePack } from './helpers/pack-fixture.mjs';
+
+test('book export lists every count-book line in order with its latest count, then counts not in any book', () => {
+  const cat = samplePack().catalog;
+  const t0 = new Date(2026, 11, 10, 2, 0).getTime();
+  const recs = [
+    { id: 'a', ts: t0, ndc: '22222222201', count: 14, product: { name: 'EXAMPLINE 2MG' } },
+    { id: 'b', ts: t0, ndc: '11111111101', count: 30, product: { name: 'TESTADONE 5MG' } },
+    { id: 'c', ts: t0 + 60000, ndc: '11111111101', count: 29, product: { name: 'TESTADONE 5MG' } },
+    { id: 'd', ts: t0, ndc: '99999999999', count: 5, product: { name: 'OTHER' } },
+  ];
+  const lines = countsToBookCsv(recs, cat).trim().split('\r\n');
+  assert.equal(lines[0], 'Book,Line,Medication,NDC,Count,Date,Time,User,Memo');
+  assert.match(lines[1], /^BOOK ONE,1,TESTADONE 5MG,11111-1111-01,29,/);    // latest of two counts
+  assert.match(lines[2], /^BOOK ONE,2,TESTADONE 10MG,11111-1111-02,,/);     // not counted yet: blank
+  assert.match(lines[3], /^BOOK TWO,1,EXAMPLINE 2MG,22222-2222-01,14,/);
+  assert.match(lines[4], /^\(not in a count book\),,OTHER,99999-9999-99,5,/);
+  assert.equal(lines.length, 5);
+});

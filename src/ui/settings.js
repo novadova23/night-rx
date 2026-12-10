@@ -1,6 +1,7 @@
 // Settings: who is counting, how the dots look, what gets counted, and the pharmacy's drug list.
 import { h, esc, header } from './dom.js';
 import { parseCsv, importCatalog } from '../data/catalog.js';
+import { validatePack, describePack } from '../data/pack.js';
 import { DOT_COLORS } from './photo.js';
 
 export async function render(root, _params, ctx) {
@@ -16,6 +17,13 @@ export async function render(root, _params, ctx) {
     </div>
     <h2>What gets counted</h2>
     <label class="card check-row"><input type="checkbox" aria-label="Only count pills on the tray"${s.trayOnly ? ' checked' : ''}><span>Only count pills on the tray<br><span class="muted">Pills in the channel or off the tray are ignored.</span></span></label>
+    <h2>Setup file</h2>
+    <div class="card">
+      <p data-pack-status class="muted"></p>
+      <p class="muted" style="margin-top:6px">Your count books, contacts and reference material. It stays on this phone and is never put on the website.</p>
+      <button type="button" class="btn" data-pack-btn style="width:100%;margin-top:10px;background:var(--tile-2)">Load setup file</button>
+      <input type="file" accept=".json,application/json" data-pack-input hidden>
+    </div>
     <h2>Your drug list</h2>
     <div class="card">
       <p data-catalog-status class="muted"></p>
@@ -57,5 +65,22 @@ export async function render(root, _params, ctx) {
       showCount(list.length); ctx.toast(`Loaded ${list.length} drugs`);
     } catch (e) { ctx.toast(e.message, { error: true }); }
   });
+  const pStatus = form.querySelector('[data-pack-status]'), pInput = form.querySelector('[data-pack-input]');
+  const showPack = pk => { pStatus.textContent = pk ? `Loaded: ${describePack(pk)}${pk.built ? ` (built ${pk.built})` : ''}.` : 'No setup file loaded yet.'; };
+  form.querySelector('[data-pack-btn]').addEventListener('click', () => pInput.click());
+  pInput.addEventListener('change', async () => {
+    const f = pInput.files[0]; pInput.value = '';
+    if (!f) return;
+    let parsed;
+    try { parsed = JSON.parse(await f.text()); } catch { ctx.toast('That file could not be read. This is not a Night Rx setup file.', { error: true }); return; }
+    const r = validatePack(parsed);
+    if (!r.ok) { ctx.toast(r.error, { error: true }); return; }       // the previous setup file stays in place
+    try {
+      await ctx.store.putPack(r.pack);
+      if (r.pack.catalog.length) { await ctx.store.putCatalog(r.pack.catalog); showCount(r.pack.catalog.length); }
+      showPack(r.pack); ctx.toast('Setup file loaded');
+    } catch (e) { ctx.toast('Could not save the setup file. ' + e.message, { error: true }); }
+  });
+  showPack(await ctx.store.getPack());
   showCount((await ctx.store.getCatalog()).length);
 }
