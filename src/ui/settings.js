@@ -22,7 +22,7 @@ export async function render(root, _params, ctx) {
       <p data-pack-status class="muted"></p>
       <p class="muted" style="margin-top:6px">Your count books, contacts and reference material. It stays on this phone and is never put on the website.</p>
       <button type="button" class="btn" data-pack-btn style="width:100%;margin-top:10px;background:var(--tile-2)">Load setup file</button>
-      <input type="file" accept=".json,application/json" data-pack-input hidden>
+      <input type="file" accept=".json,application/json,text/plain" data-pack-input hidden>
     </div>
     <h2>Your drug list</h2>
     <div class="card">

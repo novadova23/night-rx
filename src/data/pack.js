@@ -4,6 +4,8 @@
 export const PACK_FORMAT = 'night-rx-pack', PACK_VERSION = 1;
 
 const isStr = v => typeof v === 'string';
+const isNum = v => typeof v === 'number' && Number.isFinite(v);
+const IMG = /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/;
 const fail = error => ({ ok: false, error });
 
 /**
@@ -12,7 +14,8 @@ const fail = error => ({ ok: false, error });
  */
 export function validatePack(p) {
   if (!p || typeof p !== 'object' || p.format !== PACK_FORMAT) return fail('This is not a Night Rx setup file.');
-  if (typeof p.version !== 'number' || p.version > PACK_VERSION) return fail('This setup file is for a newer version of Night Rx. Update the app, then load it again.');
+  if (isNum(p.version) && p.version > PACK_VERSION) return fail('This setup file is for a newer version of Night Rx. Update the app, then load it again.');
+  if (p.version !== PACK_VERSION) return fail('This setup file is damaged (not a valid version).');
   const pack = { format: PACK_FORMAT, version: p.version, built: isStr(p.built) ? p.built : '', catalog: [], contacts: [], recon: null, vanc: null, xreact: null, docs: [] };
 
   if (p.catalog !== undefined) {
@@ -29,17 +32,22 @@ export function validatePack(p) {
   }
   if (p.vanc != null) {
     const g = p.vanc.goals;
-    const okGoal = t => t && Array.isArray(t.weights) && Array.isArray(t.bands) && Array.isArray(t.cells) && t.cells.length === t.weights.length && t.cells.every(row => Array.isArray(row) && row.length === t.bands.length);
-    if (!g || typeof g !== 'object' || !Object.values(g).every(okGoal) || !Array.isArray(p.vanc.adjust)) return fail('The vancomycin tables in this setup file are damaged.');
+    const okGoal = t => t && Array.isArray(t.weights) && t.weights.length && t.weights.every(isNum) && (t.maxWeight === undefined || isNum(t.maxWeight))
+      && Array.isArray(t.bands) && t.bands.length && t.bands.every(b => Array.isArray(b) && b.length === 2 && b.every(isNum))
+      && Array.isArray(t.cells) && t.cells.length === t.weights.length && t.cells.every(row => Array.isArray(row) && row.length === t.bands.length && row.every(isStr));
+    const okAdj = Array.isArray(p.vanc.adjust) && p.vanc.adjust.every(a => a && isNum(a.min) && isNum(a.max) && isStr(a.text));
+    const okLoad = p.vanc.loading === undefined || (Array.isArray(p.vanc.loading) && p.vanc.loading.every(l => l && isNum(l.min) && isNum(l.max) && isStr(l.dose)));
+    if (!g || typeof g !== 'object' || !Object.keys(g).length || !Object.values(g).every(okGoal) || !okAdj || !okLoad) return fail('The vancomycin tables in this setup file are damaged.');
     pack.vanc = p.vanc;
   }
   if (p.xreact != null) {
     const x = p.xreact;
-    if (!Array.isArray(x.drugs) || !Array.isArray(x.m) || x.m.length !== x.drugs.length || !x.m.every(row => Array.isArray(row) && row.length === x.drugs.length)) return fail('The cross-reactivity chart in this setup file is damaged.');
+    if (!Array.isArray(x.drugs) || !x.drugs.every(isStr) || !Array.isArray(x.m) || x.m.length !== x.drugs.length || !x.m.every(row => Array.isArray(row) && row.length === x.drugs.length && row.every(v => ['', 'X', '!'].includes(v))) || (x.footnotes !== undefined && !(Array.isArray(x.footnotes) && x.footnotes.every(isStr)))) return fail('The cross-reactivity chart in this setup file is damaged.');
     pack.xreact = x;
   }
   if (p.docs !== undefined) {
-    if (!Array.isArray(p.docs) || !p.docs.every(d => d && isStr(d.id) && isStr(d.title) && Array.isArray(d.pages) && d.pages.every(isStr))) return fail('The reference documents in this setup file are damaged.');
+    const okIndex = d => d.index === undefined || (d.index && typeof d.index === 'object' && Object.values(d.index).every(v => Number.isInteger(v) && v >= 1 && v <= d.pages.length));
+    if (!Array.isArray(p.docs) || !p.docs.every(d => d && isStr(d.id) && isStr(d.title) && Array.isArray(d.pages) && d.pages.every(pg => isStr(pg) && IMG.test(pg)) && okIndex(d))) return fail('The reference documents in this setup file are damaged.');
     pack.docs = p.docs;
   }
   return { ok: true, pack };

@@ -53,3 +53,13 @@ test('missing inputs give no result rather than a wrong one', () => {
 test('unit helpers', () => {
   near(toKg(176, 'lb'), 79.8); near(toIn(178, 'cm'), 70.1); near(toMgDl(88.4, 'umol'), 1.0, 0.01);
 });
+
+test('the reverse unit slip (mg/dL typed with the unit on µmol/L) and implausible heights are flagged', () => {
+  assert.ok(crcl({ age: 70, sex: 'M', heightIn: 70, weightKg: 80, scr: 1 / 88.4 }).notes.some(n => /mg\/dL/.test(n) && /unit/i.test(n)));
+  assert.ok(crcl({ age: 70, sex: 'M', heightIn: 170, weightKg: 80, scr: 1 }).notes.some(n => /height/i.test(n)));
+});
+
+test('a weight exactly at 120% of ideal is still "ideal" (no floating-point slip), and a capped result says so', () => {
+  assert.equal(crcl({ age: 60, sex: 'M', heightIn: 75, weightKg: 101.4, scr: 1 }).suggest, 'ideal');
+  assert.ok(crcl({ age: 30, sex: 'M', heightIn: 72, weightKg: 80, scr: 0.5, cap: 125 }).notes.some(n => /capped/i.test(n)));
+});

@@ -33,3 +33,15 @@ test('the store keeps one setup file', async () => {
   await s.putPack(validatePack(samplePack()).pack);
   assert.equal((await s.getPack()).contacts.length, 2);
 });
+
+test('setup-file values that end up in the page are checked: images, page numbers, table numbers', () => {
+  const bad = samplePack(); bad.docs[0].pages = ['" onerror="alert(1)'];
+  assert.match(validatePack(bad).error, /reference documents/i);
+  const bad2 = samplePack(); bad2.docs[0].index = { X: '1" onclick="x' };
+  assert.match(validatePack(bad2).error, /reference documents/i);
+  const bad3 = samplePack(); bad3.vanc.goals['10-20'].weights = ['50"><img>', 55];
+  assert.match(validatePack(bad3).error, /vancomycin/i);
+  const bad4 = samplePack(); bad4.vanc.goals['10-20'].bands = []; bad4.vanc.goals['10-20'].cells = [[], []];
+  assert.match(validatePack(bad4).error, /vancomycin/i);
+  assert.match(validatePack(samplePack({ version: 0 })).error, /damaged|not a valid/i);
+});

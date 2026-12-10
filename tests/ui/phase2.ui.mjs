@@ -54,6 +54,9 @@ test('IV prep check works out volume, concentration and rate', async () => {
   const out = p.locator('[data-ivprep-out]');
   await out.getByText(/30 mL/).waitFor();
   assert.match(await out.textContent(), /186\.7 mL\/hr/);
+  await p.getByLabel('Dose unit').selectOption('g');
+  await p.locator('[data-screen="ivprep"]').getByText('Vial concentration (g/mL)').waitFor();
+  await p.getByText(/same unit/i).waitFor();                 // the reminder stays on screen with a result
   await home();
 });
 

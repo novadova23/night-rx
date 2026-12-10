@@ -1,0 +1,4 @@
+*.nrxpack.json
+.superpowers/
+night-rx-setup.json
+node_modules/

@@ -19,7 +19,7 @@ export async function render(root, _p, ctx) {
   const show = () => {
     const w = input.value.trim().toLowerCase();
     list.replaceChildren(...entries.filter(e => e.drug.toLowerCase().includes(w)).map(e => {
-      const b = h(`<button type="button" class="rowbtn menu"><span><strong>${esc(e.drug)}</strong><br><span class="muted">${esc(e.doc.title)} · page ${e.page}</span></span></button>`);
+      const b = h(`<button type="button" class="rowbtn menu"><span><strong>${esc(e.drug)}</strong><br><span class="muted">${esc(e.doc.title)} · page ${esc(e.page)}</span></span></button>`);
       b.addEventListener('click', () => ctx.navigate('doc', { id: e.doc.id, page: e.page }));
       return b;
     }));

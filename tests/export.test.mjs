@@ -51,3 +51,16 @@ test('book export lists every count-book line in order with its latest count, th
   assert.match(lines[4], /^\(not in a count book\),,OTHER,99999-9999-99,5,/);
   assert.equal(lines.length, 5);
 });
+
+test('book export keeps counts with no NDC and sorts drugs outside the books by name', () => {
+  const t0 = new Date(2026, 11, 10, 2, 0).getTime();
+  const recs = [
+    { id: 'z', ts: t0 + 5, ndc: '99999999998', count: 3, product: { name: 'ZETA' } },
+    { id: 'y', ts: t0, ndc: '99999999999', count: 5, product: { name: 'ALPHA' } },
+    { id: 'n', ts: t0, ndc: null, count: 7, product: null, memo: 'loose' },
+  ];
+  const lines = countsToBookCsv(recs, samplePack().catalog).trim().split('\r\n');
+  const tail = lines.slice(4);
+  assert.match(tail[0], /,ALPHA,/); assert.match(tail[1], /,ZETA,/);
+  assert.match(tail[2], /^\(no drug chosen\),,,,7,/);
+});

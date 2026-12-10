@@ -21,21 +21,27 @@ export function crcl({ age, sex, heightIn, weightKg, scr, cap, roundScr }) {
   ibw = Math.max(ibw, 1);
   const adjbw = ibw + ADJ_FACTOR * (weightKg - ibw);
   const scrUsed = roundScr && scr < roundScr ? roundScr : scr;
-  if (scrUsed !== scr) notes.push(`SCr ${scr} rounded up to ${roundScr} as set.`);
+  if (scrUsed !== scr) notes.push(`SCr ${+scr.toFixed(2)} rounded up to ${roundScr} as set.`);
   if (scr > 20) notes.push('A creatinine this high looks like µmol/L entered as mg/dL. Check the unit.');
+  if (scr < 0.2) notes.push('A creatinine this low looks like a mg/dL value entered with the unit set to µmol/L. Check the unit.');
+  if (heightIn > 90 || heightIn < 48) notes.push('Check the height and its unit (inches or cm).');
   if (age > 120) notes.push('Check the age.');
   const one = kg => {
     let v = ((140 - age) * kg) / (72 * scrUsed) * (sex === 'F' ? 0.85 : 1);
     v = Math.max(0, v);
-    if (cap && v > cap) v = cap;
-    return { kg, crcl: v };
+    const capped = !!(cap && v > cap);
+    if (capped) v = cap;
+    return { kg, crcl: v, capped };
   };
   const below = weightKg < ibw;               // below ideal weight, actual weight is used for every result
-  const suggest = below ? 'actual' : weightKg <= IBW_LIMIT * ibw ? 'ideal' : 'adjusted';
+  const suggest = below ? 'actual' : weightKg <= IBW_LIMIT * ibw + 1e-9 ? 'ideal' : 'adjusted';
   const m = heightIn * 0.0254;
+  const res = { actual: one(weightKg), ideal: one(below ? weightKg : ibw), adjusted: one(below ? weightKg : adjbw) };
+  if (Object.values(res).some(r => r.capped)) notes.push(`Results above ${cap} mL/min are capped at ${cap}.`);
+  if (below) notes.push('Actual weight is below ideal weight, so all three results use actual weight.');
   return {
     ibw, adjbw: below ? weightKg : adjbw, bmi: weightKg / (m * m), scrUsed,
-    actual: one(weightKg), ideal: one(below ? weightKg : ibw), adjusted: one(below ? weightKg : adjbw),
+    ...res,
     suggest, notes,
   };
 }

@@ -35,7 +35,7 @@ export function render(root, _p, ctx) {
     if (q('[data-stable]').value === 'no') notes.unshift('Creatinine is not stable: Cockcroft-Gault does not hold when renal function is changing.');
     out.innerHTML = `<div class="results">${['actual', 'ideal', 'adjusted'].map(k => `<div class="res${r.suggest === k ? ' pick' : ''}"${r.suggest === k ? ' data-suggested' : ''}>
         <span class="lbl">${NAMES[k]}${r.suggest === k ? ' <span class="badge">Suggested</span>' : ''}</span><span class="big">${fmt(r[k].crcl)}</span><span class="muted">mL/min · ${fmt(r[k].kg)} kg</span></div>`).join('')}</div>
-      <p class="muted">IBW ${fmt(r.ibw)} kg · AdjBW ${fmt(r.adjbw)} kg · BMI ${fmt(r.bmi)} · SCr used ${r.scrUsed} mg/dL</p>
+      <p class="muted">IBW ${fmt(r.ibw)} kg · AdjBW ${fmt(r.adjbw)} kg · BMI ${fmt(r.bmi)} · SCr used ${+r.scrUsed.toFixed(2)} mg/dL</p>
       <p class="muted">Suggested weight: actual if below ideal weight, ideal up to 120% of ideal, adjusted above that.</p>
       ${notes.map(n => `<div class="warn">${esc(n)}</div>`).join('')}`;
   };

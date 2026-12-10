@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { troughTimes, nomogramCell, adjustRow, loadingDose } from '../src/calc/vanc.js';
+import { troughTimes, nomogramCell, adjustRows, loadingDose } from '../src/calc/vanc.js';
 import { samplePack } from './helpers/pack-fixture.mjs';
 
 const V = samplePack().vanc;
@@ -27,7 +27,29 @@ test('outside the nomogram, the protocol text is returned instead of a nearest g
 });
 
 test('adjustment row for a trough value, and the loading dose band', () => {
-  assert.match(adjustRow(V, 7).text, /5-10/);
-  assert.equal(adjustRow(V, 40), null);
+  assert.match(adjustRows(V, 7)[0].text, /5-10/);
+  assert.deepEqual(adjustRows(V, 40), []);
   assert.equal(loadingDose(V, 60).dose, '1.5 g');
+});
+
+test('a trough exactly on a shared range endpoint shows both rows; ">" rows exclude their endpoint', () => {
+  const V2 = { ...V, adjust: [{ min: 15, max: 20, text: 'A 15-20' }, { min: 20, max: 25, text: 'B 20-25' }, { min: 25, max: 30, text: 'C 25-30' }, { min: 30, max: 1000, minExclusive: true, text: 'D >30' }] };
+  assert.deepEqual(adjustRows(V2, 20).map(r => r.text), ['A 15-20', 'B 20-25']);
+  assert.deepEqual(adjustRows(V2, 30).map(r => r.text), ['C 25-30']);
+  assert.deepEqual(adjustRows(V2, 30.1).map(r => r.text), ['D >30']);
+});
+
+test('above 120 kg the protocol text shows, and every applicable note shows', () => {
+  assert.equal(nomogramCell(V, '10-20', 120.5, 45).dose, null);
+  const both = nomogramCell(V, '10-20', 130, 20).note;
+  assert.match(both, /over 120 kg/i); assert.match(both, /under 30/i);
+});
+
+test('trough timing follows the clock across a daylight-saving change', () => {
+  const tz = process.env.TZ; process.env.TZ = 'America/New_York';
+  try {
+    const first = new Date(2026, 2, 7, 22, 0).getTime();           // Mar 7 22:00, clocks spring forward Mar 8
+    const t = troughTimes(first, 12), d = new Date(t.trough);
+    assert.equal(d.getDate(), 9); assert.equal(d.getHours(), 9); assert.equal(d.getMinutes(), 30);
+  } finally { process.env.TZ = tz; if (tz === undefined) delete process.env.TZ; }
 });

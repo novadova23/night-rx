@@ -46,6 +46,8 @@ export function countsToBookCsv(records, catalog) {
     inBook.add(p.ndc);
     rows.push([p.book, p.line, p.name, ndcText(p.ndc), ...tail(latest.get(p.ndc))]);
   }
-  for (const [ndc, r] of latest) if (!inBook.has(ndc)) rows.push(['(not in a count book)', '', drugLabel(r), ndcText(ndc), ...tail(r)]);
+  const outside = [...latest].filter(([ndc]) => !inBook.has(ndc)).sort((a, b) => drugLabel(a[1]).localeCompare(drugLabel(b[1])));
+  for (const [ndc, r] of outside) rows.push(['(not in a count book)', '', drugLabel(r), ndcText(ndc), ...tail(r)]);
+  for (const r of records.filter(x => !x.ndc).sort((a, b) => a.ts - b.ts)) rows.push(['(no drug chosen)', '', '', '', ...tail(r)]);
   return ['Book,Line,Medication,NDC,Count,Date,Time,User,Memo', ...rows.map(row => row.map(cell).join(','))].join('\r\n') + '\r\n';
 }
