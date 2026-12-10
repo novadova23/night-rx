@@ -11,7 +11,7 @@ export async function render(root, _p, ctx) {
   for (const d of pack ? pack.docs : []) for (const [drug, page] of Object.entries(d.index || {})) entries.push({ drug, page, doc: d });
   if (!entries.length) { view.append(needPack(ctx, 'The renal dosing guides')); return; }
   entries.sort((a, b) => a.drug.localeCompare(b.drug));
-  view.append(refNote('Stanford 2013 and Stony Brook 2015 guides', ''));
+  view.append(refNote('the dosing guides in your setup file', ''));
   const search = h('<label class="field"><span>Search</span><input type="search" aria-label="Search" placeholder="Drug name" autocomplete="off"></label>');
   const list = h('<div class="stack"></div>');
   view.append(search, list);
