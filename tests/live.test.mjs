@@ -16,3 +16,12 @@ for (const t of truth) {
     assert.ok(Math.abs(r.count - t.expected) <= 2, `live ${r.count} vs ${t.expected}`);
   });
 }
+
+import { coverRect } from '../src/ui/photo.js';
+test('the part of the camera frame the preview shows (cover crop)', () => {
+  // landscape 1440x1080 frame in a portrait 360x540 preview: only a centred 720-wide strip is visible
+  assert.deepEqual(coverRect(1440, 1080, 360, 540), { sx: 360, sy: 0, sw: 720, sh: 1080 });
+  // portrait 1080x1440 in a 361x550 box: full height, centred width
+  const r = coverRect(1080, 1440, 361, 550);
+  assert.equal(r.sy, 0); assert.equal(r.sh, 1440); assert.ok(Math.abs(r.sw - 1440 * 361 / 550) < 1);
+});

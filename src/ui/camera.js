@@ -4,16 +4,18 @@ import { paintIcons } from './icons.js';
 import { decodeBarcode, ndcCandidatesFromUpc } from '../scan/barcode.js';
 import { resolveScan } from '../data/lookup.js';
 import { photoQuality } from '../count/quality.js';
-import { canvasToBlob, decodePhoto, DOT_COLORS, dotDiameter } from './photo.js';
+import { canvasToBlob, decodePhoto, DOT_COLORS, dotDiameter, coverRect } from './photo.js';
 import { createLiveCounter } from './counter.js';
 import { LIVE_SIDE } from '../count/mask.js';
+
+const LIVE_GAP_MS = 350;   // rest between live counts
 
 export async function render(root, params, ctx) {
   const view = h(`<div data-screen="camera" class="cam">
     <div class="cam-top"><span style="width:48px"></span>
       <div class="seg mode-seg" role="radiogroup" aria-label="Count mode"><label><input type="radio" name="mode" value="photo" aria-label="Photo"><span>Photo</span></label><label><input type="radio" name="mode" value="live" aria-label="Live"><span>Live</span></label></div>
       <button type="button" class="round" aria-label="Switch camera"><span class="ico" data-ico="rotate"></span></button></div>
-    <div class="cam-view"><video playsinline webkit-playsinline muted></video><canvas class="cam-live" aria-hidden="true"></canvas><div class="cam-msg" hidden></div><button type="button" class="cam-tap" hidden>Tap to start the camera</button><div class="live-count" data-live-count hidden><span data-n>–</span><span class="muted" data-doubt></span></div><div class="scan-chip" hidden></div></div>
+    <div class="cam-view"><video playsinline webkit-playsinline muted></video><canvas class="cam-live" aria-hidden="true"></canvas><div class="cam-msg" hidden></div><button type="button" class="cam-tap" hidden>Tap to start the camera</button><div class="live-count" data-live-count aria-live="polite" hidden><span data-n>–</span><span class="muted" data-doubt></span></div><div class="scan-chip" hidden></div></div>
     <p class="cam-prompt">Scan the bottle or count the pills</p>
     <div class="sheet" data-help hidden><strong>For a good count</strong><ul><li>Spread the pills in one layer on the blue tray.</li><li>Hold the phone flat above the tray so the whole tray shows.</li><li>Tilt away from bright glare if you can.</li><li>To log a count under a drug, point at the bottle's barcode first.</li></ul></div>
     <div class="cam-controls">
@@ -100,21 +102,21 @@ export async function render(root, params, ctx) {
       const s = await ask();
       if (gone) { for (const t of s.getTracks()) t.stop(); return; }
       stream = s;
-      for (const t of s.getVideoTracks()) t.addEventListener('ended', () => { if (!gone && !document.hidden && stream === s) start(); });
+      for (const t of s.getVideoTracks()) t.addEventListener('ended', () => { clearLive(); if (!gone && !document.hidden && stream === s) start(); });
       video.srcObject = stream; msg.hidden = true;
       if (video.readyState < 1) await new Promise(r => { video.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 1500); });
       await play();
     } catch (e) {
-      tap.hidden = true;
+      tap.hidden = true; clearLive();
       msg.hidden = false;
       msg.textContent = e && e.name === 'NotAllowedError'
         ? 'Camera access is off for this app. Allow the camera in Settings (Safari → Camera), or tap the shutter to take a photo.'
         : 'Camera not available here. Tap the shutter to take or choose a photo.';
     }
   }
-  function stop() { if (stream) for (const t of stream.getTracks()) t.stop(); stream = null; tap.hidden = true; }
+  function stop() { if (stream) for (const t of stream.getTracks()) t.stop(); stream = null; tap.hidden = true; clearLive(); }
   // iOS stops the camera when the app is backgrounded or the phone locks; bring it back when we are visible again
-  const onVisible = () => { if (!gone && !document.hidden && !live()) start(); };
+  const onVisible = () => { if (document.hidden) clearLive(); else if (!gone && !live()) start(); };
   document.addEventListener('visibilitychange', onVisible);
 
   // Some iPhones (home-screen apps especially) decode the camera but leave the <video> box black.
@@ -123,7 +125,7 @@ export async function render(root, params, ctx) {
   const paint = () => {
     raf = requestAnimationFrame(paint);
     const vw = video.videoWidth, vh = video.videoHeight;
-    if (!stream || !vw) return;
+    if (!stream || !vw) { if (live2d.width) live2d.getContext('2d').clearRect(0, 0, live2d.width, live2d.height); return; }
     const r = live2d.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
     const cw = Math.round(r.width * dpr), ch = Math.round(r.height * dpr);
     if (!cw || !ch) return;
@@ -132,10 +134,11 @@ export async function render(root, params, ctx) {
     const g = live2d.getContext('2d'), ox = (cw - dw) / 2, oy = (ch - dh) / 2;
     g.drawImage(video, ox, oy, dw, dh);
     if (liveOn && liveDots) {
+      // dots are fractions of the visible part of the frame, which fills the canvas
       const rad = Math.max(3, dotDiameter(r.width, ctx.settings.dotSize) * dpr / 2), fill = DOT_COLORS[ctx.settings.dotColor] || DOT_COLORS.teal;
       g.lineWidth = Math.max(1.5, rad * 0.25);
       for (const d of liveDots) {
-        const x = ox + d.x * dw, y = oy + d.y * dh;
+        const x = d.x * cw, y = d.y * ch;
         g.beginPath(); g.arc(x, y, rad, 0, 2 * Math.PI);
         g.fillStyle = fill; g.fill();
         g.strokeStyle = d.doubtful ? '#EF9F27' : 'rgba(255,255,255,0.9)'; g.stroke();
@@ -144,12 +147,16 @@ export async function render(root, params, ctx) {
   };
   raf = requestAnimationFrame(paint);
 
-  const grab = maxSide => {
-    const vw = video.videoWidth, vh = video.videoHeight;
+  // grab only the part of the frame the preview shows, so what you see is what gets counted
+  const canvases = {};
+  const grab = (maxSide, key) => {
+    const vw = video.videoWidth, vh = video.videoHeight, box = live2d.getBoundingClientRect();
     if (!live() || !vw) return null;
-    const s = Math.min(1, maxSide / Math.max(vw, vh)), c = document.createElement('canvas');
-    c.width = Math.round(vw * s); c.height = Math.round(vh * s);
-    c.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, c.width, c.height);
+    const { sx, sy, sw, sh } = box.width && box.height ? coverRect(vw, vh, box.width, box.height) : { sx: 0, sy: 0, sw: vw, sh: vh };
+    const s = Math.min(1, maxSide / Math.max(sw, sh)), w = Math.round(sw * s), hgt = Math.round(sh * s);
+    const c = key ? (canvases[key] = canvases[key] || document.createElement('canvas')) : document.createElement('canvas');
+    if (c.width !== w || c.height !== hgt) { c.width = w; c.height = hgt; }
+    c.getContext('2d', { willReadFrequently: true }).drawImage(video, sx, sy, sw, sh, 0, 0, w, hgt);
     return c;
   };
 
@@ -165,7 +172,7 @@ export async function render(root, params, ctx) {
 
   // look for a bottle barcode a few times a second
   timer = setInterval(() => {
-    const c = grab(900);
+    const c = grab(900, 'barcode');
     if (!c || busy) return;
     const code = decodeBarcode(c.getContext('2d').getImageData(0, 0, c.width, c.height));
     if (code) onBarcode(code);
@@ -174,33 +181,42 @@ export async function render(root, params, ctx) {
   const showMode = () => {
     badge.hidden = !liveOn;
     prompt.textContent = liveOn ? 'When every pill has a dot, take the photo' : 'Scan the bottle or count the pills';
-    if (!liveOn) liveDots = null;
+    if (!liveOn) clearLive();
   };
+  let lastLive = 0;
+  const setBadge = (n, doubt = '') => {
+    badge.querySelector('[data-n]').textContent = n;
+    badge.querySelector('[data-doubt]').textContent = doubt;
+    badge.dataset.dots = String(liveDots ? liveDots.length : 0);
+  };
+  function clearLive() { liveDots = null; if (badge) setBadge('–'); }
   const liveTick = async () => {
     if (!liveOn || gone || busy || liveBusy || document.hidden) return;
-    const c = grab(LIVE_SIDE * 1.5);
-    if (!c) return;
+    if (Date.now() - lastLive < LIVE_GAP_MS) return;          // a short rest between counts saves battery and heat
+    const c = grab(LIVE_SIDE * 1.5, 'live');
+    if (!c) { clearLive(); return; }
     liveBusy = true;
     try {
       liveCounter = liveCounter || createLiveCounter();
-      const img = c.getContext('2d').getImageData(0, 0, c.width, c.height);
+      const img = c.getContext('2d').getImageData(0, 0, c.width, c.height), W = c.width, H = c.height;
       const r = await liveCounter.count(img, { workSide: LIVE_SIDE, trayOnly: ctx.settings.trayOnly });
       if (gone || !liveOn || !r) return;                      // left, switched to Photo, or superseded
-      liveDots = r.pills.map(pt => ({ x: pt.x / c.width, y: pt.y / c.height, doubtful: pt.doubtful }));
+      if (r.error) { clearLive(); return; }                   // the preview keeps working without a count
+      if (r.reason) { liveDots = []; setBadge('–', r.reason === 'no-pills' ? 'no pills found' : ''); return; }
+      liveDots = r.pills.map(pt => ({ x: pt.x / W, y: pt.y / H, doubtful: pt.doubtful }));
       const doubt = liveDots.filter(d => d.doubtful).length;
-      badge.querySelector('[data-n]').textContent = String(r.count);
-      badge.querySelector('[data-doubt]').textContent = doubt ? `${doubt} to check` : '';
-      badge.dataset.dots = String(liveDots.length);
+      const notes = [(r.uncertain || []).includes('no-tray') ? 'no tray found' : '', doubt ? `${doubt} to check` : ''].filter(Boolean).join(' · ');
+      setBadge(String(r.count), notes);
     } catch {
-      badge.querySelector('[data-n]').textContent = '–';     // the preview keeps working without a count
-    } finally { liveBusy = false; }
+      clearLive();
+    } finally { liveBusy = false; lastLive = Date.now(); }
   };
   liveTimer = setInterval(liveTick, 150);
   view.querySelectorAll('input[name="mode"]').forEach(r => r.addEventListener('change', () => {
     liveOn = r.value === 'live' && r.checked;
-    if (!liveOn) badge.querySelector('[data-n]').textContent = '–';
+    if (!liveOn) clearLive();
     showMode();
-    ctx.saveSettings({ countMode: liveOn ? 'live' : 'photo' });
+    Promise.resolve(ctx.saveSettings({ countMode: liveOn ? 'live' : 'photo' })).catch(() => ctx.toast('Could not remember the mode.', { error: true }));
   }));
   showMode();
 

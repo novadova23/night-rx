@@ -49,3 +49,28 @@ test('the shutter in Live goes to the normal result screen', async () => {
   await p.waitForSelector('[data-screen="result"]', { timeout: 15000 });
   await p.locator('.tally').waitFor();
 });
+
+test('when the camera stops, the live count and dots clear instead of showing an old number', async () => {
+  await p.locator('nav[aria-label="Main"]').getByRole('button', { name: 'Home', exact: true }).click();
+  await p.waitForSelector('[data-screen="home"]');
+  await countBtn().click();                                        // opens in Live (remembered)
+  await p.waitForFunction(() => Number(document.querySelector('[data-live-count]')?.dataset.dots) > 0, null, { timeout: 20000 });
+  await p.evaluate(() => document.querySelector('video').srcObject.getTracks().forEach(t => t.stop()));
+  await p.waitForFunction(() => document.querySelector('[data-live-count] [data-n]').textContent === '–' && document.querySelector('[data-live-count]').dataset.dots === '0', null, { timeout: 3000 });
+});
+
+test('if live counting fails, the count shows a dash and the preview keeps running', async () => {
+  const pg = await ph.context.newPage();
+  await pg.addInitScript(() => {
+    // a worker that always fails
+    window.Worker = class { constructor() { setTimeout(() => this.onerror && this.onerror(new ErrorEvent('error', { message: 'boom' })), 50); } postMessage(m) { setTimeout(() => this.onmessage && this.onmessage({ data: { type: 'error', id: m.id, message: 'boom' } }), 20); } terminate() {} };
+    window.__workers = 0; const W = window.Worker; window.Worker = class extends W { constructor(...a) { super(...a); window.__workers++; } };
+  });
+  await pg.goto(server.url + '/index.html');
+  await pg.waitForSelector('[data-screen="home"]');
+  await pg.locator('nav[aria-label="Main"]').getByRole('button', { name: 'Count', exact: true }).click();
+  await pg.waitForTimeout(2500);
+  assert.equal(await pg.locator('[data-live-count] [data-n]').textContent(), '–');
+  assert.ok(await pg.evaluate(() => window.__workers) <= 3, 'a failing worker is not restarted forever');
+  await pg.close();
+});

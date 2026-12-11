@@ -36,3 +36,9 @@ export const DOT_COLORS = { teal: '#1D9E75', orange: '#F0703C', yellow: '#FFD23F
 
 /** Dot diameter in CSS px for a stage of the given width. size is the 0-1 setting. */
 export const dotDiameter = (stageWidth, size) => Math.round(stageWidth * (0.018 + 0.04 * size));
+
+/** The part of a vw×vh camera frame that an object-fit: cover box of cw×ch shows. */
+export function coverRect(vw, vh, cw, ch) {
+  const s = Math.max(cw / vw, ch / vh), sw = Math.min(vw, Math.round(cw / s)), sh = Math.min(vh, Math.round(ch / s));
+  return { sx: Math.round((vw - sw) / 2), sy: Math.round((vh - sh) / 2), sw, sh };
+}

@@ -8,7 +8,7 @@ counter runs on the phone.
 
 **Behaviour**
 - Live / Photo switch on the Count screen; the last choice is remembered (settings.countMode, default 'photo').
-- In Live, the existing counter runs on small frames (480 px long side, about a quarter of the work) in the
+- In Live, the existing counter runs on small frames in the
   worker, one frame at a time, so the preview never stutters; about 1–2 updates a second on a phone.
 - Dots (user's colour and size; doubtful ones amber) and a running count are drawn over the preview.
 - Shutter freezes the frame and goes to the normal result screen, which recounts at full resolution; the
