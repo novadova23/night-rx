@@ -4,13 +4,17 @@ import { paintIcons } from './icons.js';
 import { decodeBarcode, ndcCandidatesFromUpc } from '../scan/barcode.js';
 import { resolveScan } from '../data/lookup.js';
 import { photoQuality } from '../count/quality.js';
-import { canvasToBlob, decodePhoto } from './photo.js';
+import { canvasToBlob, decodePhoto, DOT_COLORS, dotDiameter } from './photo.js';
+import { createLiveCounter } from './counter.js';
+import { LIVE_SIDE } from '../count/mask.js';
 
 export async function render(root, params, ctx) {
   const view = h(`<div data-screen="camera" class="cam">
-    <div class="cam-top"><span style="width:48px"></span><p class="cam-prompt">Scan the bottle or count the pills</p>
+    <div class="cam-top"><span style="width:48px"></span>
+      <div class="seg mode-seg" role="radiogroup" aria-label="Count mode"><label><input type="radio" name="mode" value="photo" aria-label="Photo"><span>Photo</span></label><label><input type="radio" name="mode" value="live" aria-label="Live"><span>Live</span></label></div>
       <button type="button" class="round" aria-label="Switch camera"><span class="ico" data-ico="rotate"></span></button></div>
-    <div class="cam-view"><video playsinline webkit-playsinline muted></video><canvas class="cam-live" aria-hidden="true"></canvas><div class="cam-msg" hidden></div><button type="button" class="cam-tap" hidden>Tap to start the camera</button><div class="scan-chip" hidden></div></div>
+    <div class="cam-view"><video playsinline webkit-playsinline muted></video><canvas class="cam-live" aria-hidden="true"></canvas><div class="cam-msg" hidden></div><button type="button" class="cam-tap" hidden>Tap to start the camera</button><div class="live-count" data-live-count hidden><span data-n>–</span><span class="muted" data-doubt></span></div><div class="scan-chip" hidden></div></div>
+    <p class="cam-prompt">Scan the bottle or count the pills</p>
     <div class="sheet" data-help hidden><strong>For a good count</strong><ul><li>Spread the pills in one layer on the blue tray.</li><li>Hold the phone flat above the tray so the whole tray shows.</li><li>Tilt away from bright glare if you can.</li><li>To log a count under a drug, point at the bottle's barcode first.</li></ul></div>
     <div class="cam-controls">
       <button type="button" class="round" aria-label="Choose a photo"><span class="ico" data-ico="camera"></span></button>
@@ -22,6 +26,10 @@ export async function render(root, params, ctx) {
   root.append(view);
   const video = view.querySelector('video'), live2d = view.querySelector('.cam-live'), tap = view.querySelector('.cam-tap'), msg = view.querySelector('.cam-msg'), chip = view.querySelector('.scan-chip'), input = view.querySelector('[data-photo-input]');
   let stream = null, facing = 'environment', scan = params.scan || null, timer = null, gone = false, busy = false;
+  // live mode: the counter runs on small frames in its own worker; dots are kept as fractions of the frame
+  let liveOn = ctx.settings.countMode === 'live', liveDots = null, liveCounter = null, liveBusy = false, liveTimer = null;
+  const badge = view.querySelector('[data-live-count]'), prompt = view.querySelector('.cam-prompt');
+  view.querySelector(`input[name="mode"][value="${liveOn ? 'live' : 'photo'}"]`).checked = true;
 
   const showScan = () => {
     if (!scan) { chip.hidden = true; return; }
@@ -121,7 +129,18 @@ export async function render(root, params, ctx) {
     if (!cw || !ch) return;
     if (live2d.width !== cw || live2d.height !== ch) { live2d.width = cw; live2d.height = ch; }
     const s = Math.max(cw / vw, ch / vh), dw = vw * s, dh = vh * s;      // cover, like object-fit
-    live2d.getContext('2d').drawImage(video, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
+    const g = live2d.getContext('2d'), ox = (cw - dw) / 2, oy = (ch - dh) / 2;
+    g.drawImage(video, ox, oy, dw, dh);
+    if (liveOn && liveDots) {
+      const rad = Math.max(3, dotDiameter(r.width, ctx.settings.dotSize) * dpr / 2), fill = DOT_COLORS[ctx.settings.dotColor] || DOT_COLORS.teal;
+      g.lineWidth = Math.max(1.5, rad * 0.25);
+      for (const d of liveDots) {
+        const x = ox + d.x * dw, y = oy + d.y * dh;
+        g.beginPath(); g.arc(x, y, rad, 0, 2 * Math.PI);
+        g.fillStyle = fill; g.fill();
+        g.strokeStyle = d.doubtful ? '#EF9F27' : 'rgba(255,255,255,0.9)'; g.stroke();
+      }
+    }
   };
   raf = requestAnimationFrame(paint);
 
@@ -152,6 +171,39 @@ export async function render(root, params, ctx) {
     if (code) onBarcode(code);
   }, 450);
 
+  const showMode = () => {
+    badge.hidden = !liveOn;
+    prompt.textContent = liveOn ? 'When every pill has a dot, take the photo' : 'Scan the bottle or count the pills';
+    if (!liveOn) liveDots = null;
+  };
+  const liveTick = async () => {
+    if (!liveOn || gone || busy || liveBusy || document.hidden) return;
+    const c = grab(LIVE_SIDE * 1.5);
+    if (!c) return;
+    liveBusy = true;
+    try {
+      liveCounter = liveCounter || createLiveCounter();
+      const img = c.getContext('2d').getImageData(0, 0, c.width, c.height);
+      const r = await liveCounter.count(img, { workSide: LIVE_SIDE, trayOnly: ctx.settings.trayOnly });
+      if (gone || !liveOn || !r) return;                      // left, switched to Photo, or superseded
+      liveDots = r.pills.map(pt => ({ x: pt.x / c.width, y: pt.y / c.height, doubtful: pt.doubtful }));
+      const doubt = liveDots.filter(d => d.doubtful).length;
+      badge.querySelector('[data-n]').textContent = String(r.count);
+      badge.querySelector('[data-doubt]').textContent = doubt ? `${doubt} to check` : '';
+      badge.dataset.dots = String(liveDots.length);
+    } catch {
+      badge.querySelector('[data-n]').textContent = '–';     // the preview keeps working without a count
+    } finally { liveBusy = false; }
+  };
+  liveTimer = setInterval(liveTick, 150);
+  view.querySelectorAll('input[name="mode"]').forEach(r => r.addEventListener('change', () => {
+    liveOn = r.value === 'live' && r.checked;
+    if (!liveOn) badge.querySelector('[data-n]').textContent = '–';
+    showMode();
+    ctx.saveSettings({ countMode: liveOn ? 'live' : 'photo' });
+  }));
+  showMode();
+
   start();
-  return () => { gone = true; cancelAnimationFrame(raf); clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); stop(); };
+  return () => { gone = true; clearInterval(liveTimer); if (liveCounter) liveCounter.close(); cancelAnimationFrame(raf); clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); stop(); };
 }

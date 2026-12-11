@@ -25,8 +25,11 @@ export async function startServer() {
 
 /** iPhone-sized page. Returns {browser, context, page, errors}. */
 export async function openPhone(opts = {}) {
-  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
-  const context = await browser.newContext({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, ...opts });
+  const { fakeVideo, ...ctxOpts } = opts;       // fakeVideo: a .y4m file the fake camera plays
+  const args = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'];
+  if (fakeVideo) args.push(`--use-file-for-fake-video-capture=${fakeVideo}`);
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args });
+  const context = await browser.newContext({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, ...ctxOpts });
   const page = await context.newPage(), errors = [];
   page.setDefaultTimeout(10000);
   page.on('pageerror', e => errors.push(String(e)));

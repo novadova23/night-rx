@@ -3,7 +3,7 @@
 // CountRecord = {id, clientId, ts, user, count, memo, ndc|null, product|null, photoKey|null, pills: [{x, y, doubtful}]}
 // Product     = {ndc (11 digits), name, strength, form}
 
-export const DEFAULT_SETTINGS = Object.freeze({ user: '', dotColor: 'teal', dotSize: 0.5, trayOnly: true, contacts: [] });
+export const DEFAULT_SETTINGS = Object.freeze({ user: '', dotColor: 'teal', dotSize: 0.5, trayOnly: true, contacts: [], countMode: 'photo' });
 
 const saveError = cause => Object.assign(new Error('Could not save to this phone. Check free storage and try again.'), { cause });
 const byNewest = (a, b) => b.ts - a.ts;

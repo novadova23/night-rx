@@ -28,3 +28,28 @@ export async function countInWorker(imageData, opts = {}) {
     return { quality, result: quality.ok ? countPills(copy, opts) : { count: 0, pills: [], reason: quality.reason } };
   }
 }
+
+/**
+ * A separate worker for live preview counts, so a full count (shutter) never waits behind one.
+ * count(imageData) resolves to the engine result, or null if a newer call or close() superseded it.
+ */
+export function createLiveCounter() {
+  let w = null, seqL = 0, pending = null, dead = false;
+  const get = () => {
+    if (w || dead) return w;
+    try { w = new Worker(new URL('../count/worker.js', import.meta.url), { type: 'module' }); } catch { dead = true; return null; }
+    w.onmessage = e => { if (pending && e.data.id === pending.id) { const p = pending; pending = null; p.resolve(e.data.type === 'result' ? e.data.result : null); } };
+    w.onerror = () => { if (pending) { pending.resolve(null); pending = null; } w.terminate(); w = null; };
+    return w;
+  };
+  return {
+    count(imageData, opts) {
+      const wk = get();
+      if (!wk) return Promise.resolve(null);
+      if (pending) pending.resolve(null);
+      const id = ++seqL, image = { data: imageData.data, width: imageData.width, height: imageData.height };
+      return new Promise(resolve => { pending = { id, resolve }; wk.postMessage({ type: 'count', id, image, opts: { force: true, ...opts } }, [image.data.buffer]); });
+    },
+    close() { dead = true; if (pending) { pending.resolve(null); pending = null; } if (w) { w.terminate(); w = null; } },
+  };
+}

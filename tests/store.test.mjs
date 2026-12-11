@@ -41,7 +41,7 @@ test('a failed write rejects with an Error and stores nothing', async () => {
 test('settings start at the defaults and merge on put', async () => {
   const s = new MemoryStore();
   assert.deepEqual(await s.getSettings(), DEFAULT_SETTINGS);
-  assert.deepEqual(DEFAULT_SETTINGS, { user: '', dotColor: 'teal', dotSize: 0.5, trayOnly: true, contacts: [] });
+  assert.deepEqual(DEFAULT_SETTINGS, { user: '', dotColor: 'teal', dotSize: 0.5, trayOnly: true, contacts: [], countMode: 'photo' });
   await s.putSettings({ dotColor: 'yellow' });
   assert.deepEqual(await s.getSettings(), { ...DEFAULT_SETTINGS, dotColor: 'yellow' });
 });
