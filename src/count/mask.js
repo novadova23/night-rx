@@ -6,15 +6,16 @@
 import { open, label, convexHull, fillConvex, grayOpen, gaussianBlur, median, percentile, otsu, kmeans } from './morph.js';
 
 export const WORK_SIDE = 800;      // all thresholds below are tuned for this working size
+export const LIVE_SIDE = 440;      // live preview counts: about a third of the time; within 1 of the full count on the test photos
 const DARK_CUT = 0.5;              // dark trays: cut between floor/pill Otsu level and bright pill level (0-1)
 const SURF_L = 0.5;                // no tray: weight of lightness against colour when telling pills from the surface
 const SURF_MIN = 18;               // no tray: smallest colour distance (Lab units) that can be pill material
 const RES_T = 0.06;                // max distance from the tray/glare model for a tray pixel (linear RGB)
 
 /** Resample an RGBA image so its long side is WORK_SIDE. Returns {r,g,b: Float32Array (0-1, gamma), w, h, scale}. */
-export function resample(image) {
+export function resample(image, side = WORK_SIDE) {
   const { data, width: W, height: H } = image;
-  const scale = WORK_SIDE / Math.max(W, H);
+  const scale = side / Math.max(W, H);
   const w = Math.max(1, Math.round(W * scale)), h = Math.max(1, Math.round(H * scale));
   const r = new Float32Array(w * h), g = new Float32Array(w * h), b = new Float32Array(w * h);
   if (scale < 1) {

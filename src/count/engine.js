@@ -31,7 +31,7 @@ function splitByKMeans(xs, ys, k) {
  */
 export function countPills(image, opts = {}) {
   const trayOnly = opts.trayOnly !== false;
-  const img = resample(image), { w, h, scale } = img, n = w * h;
+  const img = resample(image, opts.workSide), { w, h, scale } = img, n = w * h;
   const empty = reason => ({ count: 0, pills: [], scale, reason, uncertain: [] });
   const norm = normalize(img);
   let an = analyze(img), cd = an && findCandidates(img, an);
